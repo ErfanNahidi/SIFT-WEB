@@ -168,4 +168,4 @@ The audit was recorded here before implementation. At completion of Phase 0, no 
 
 ## Implementation follow-up — 2026-12-20
 
-The user directed implementation to proceed in `SIFT-WEB`. Work now exists in this repository: a React/TypeScript/Vite site, JSON client, local browser state, responsive UI, documentation and GitHub Pages workflow. The original audit findings and no-pipeline-change recommendations remain the architecture basis. The initial local production build completed successfully. Pages deployment itself has not been run; repository Pages settings and a push to `main` are needed to publish.
+The user directed implementation to proceed in `SIFT-WEB`. Work now exists in this repository: a React/TypeScript/Vite site, JSON client, local browser state, responsive UI, documentation and GitHub Pages workflow. The original audit findings and no-pipeline-change recommendations remain the architecture basis. The initial local production build completed successfully. GitHub Pages was enabled and the site deployed successfully from `main` at https://erfannahidi.github.io/SIFT-WEB/ (deployment workflow run 50613125206).
