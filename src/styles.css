@@ -277,3 +277,18 @@ body[data-theme='light'] .segmented-control button.selected { color: #0a2b4b; ba
 .preset-save input { flex: 1; min-width: 0; height: 33px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); background: var(--bg); font-size: 10px; }
 .preset-save button { padding: 0 10px; border: 1px solid #34566e; border-radius: 6px; color: #d4e9ff; background: #172d3e; font-size: 9px; cursor: pointer; }
 .preset-save button:disabled { opacity: .45; cursor: default; }
+.site-footer { display: flex; align-items: center; justify-content: space-between; gap: 20px; max-width: 1062px; margin: 45px auto 0; padding: 18px 34px 22px; border-top: 1px solid var(--line); }
+.footer-creator { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.footer-creator img { width: 42px; height: 42px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 50%; object-fit: cover; }
+.footer-creator > div { display: grid; gap: 2px; }
+.footer-kicker { color: var(--subtle); font-size: 8px; text-transform: uppercase; letter-spacing: .08em; }
+.footer-creator strong { color: var(--text); font-size: 10px; font-weight: 600; }
+.footer-creator small { color: var(--subtle); font-size: 8px; }
+.footer-links { display: flex; align-items: center; gap: 15px; flex-wrap: wrap; }
+.footer-star, .footer-github { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 9px; text-decoration: none; transition: color .16s ease; }
+.footer-star { min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.footer-star:hover, .footer-github:hover { color: var(--accent); border-color: #4a6378; }
+@media (max-width: 760px) {
+  .site-footer { align-items: flex-start; flex-direction: column; gap: 12px; margin: 32px 15px 0; padding: 16px 3px 20px; }
+  .footer-links { gap: 10px; }
+}

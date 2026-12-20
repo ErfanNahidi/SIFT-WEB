@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck,
   CalendarDays, Check, ChevronDown, Database, ExternalLink, Globe2, Info, LayoutGrid,
-  ListFilter, LoaderCircle, Search, Settings, Shield, SlidersHorizontal, Sun, Moon, Monitor, X,
+  ListFilter, LoaderCircle, Search, Settings, Shield, SlidersHorizontal, Sun, Moon, Monitor, Star, X,
 } from 'lucide-react';
 import { databaseBaseUrl, loadDataset, loadPersianTranslations, type LoadedDataset, type SiftRecord } from './database';
 import { copy, type Language } from './i18n';
@@ -177,6 +177,7 @@ function App() {
           </>}
         </div>
       </>}
+      <SiteFooter t={t} />
     </main>
 
     <nav className="mobile-nav" aria-label={t.overview}>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={destination === id ? 'active' : ''} onClick={() => { setDestination(id); setSelected(null); }}><Icon size={20} /><span>{label}</span></button>)}</nav>
@@ -188,6 +189,7 @@ function App() {
 function hasFilters(filters: Filters) { return filters.minimumCvss > 0 || Object.entries(filters).some(([key, value]) => key !== 'minimumCvss' && Boolean(value)); }
 function activeFilterCount(filters: Filters) { return Number(filters.minimumCvss > 0) + Object.entries(filters).filter(([key, value]) => key !== 'minimumCvss' && Boolean(value)).length; }
 function Brand({ language }: { language: Language }) { return <div className="brand"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="" /><div><strong>SIFT</strong><span>{language === 'fa' ? 'هوشمندی امنیتی' : 'SECURITY INTELLIGENCE'}</span></div></div>; }
+function SiteFooter({ t }: { t: Record<string, string> }) { return <footer className="site-footer"><div className="footer-creator"><img src={`${import.meta.env.BASE_URL}erfan-avatar.png`} alt="Erfan Nahidi" /><div><span className="footer-kicker">{t.developer}</span><strong>Made with ❤️ by Erfan Nahidi</strong><small>{t.copyright}</small></div></div><div className="footer-links"><a className="footer-star" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><Star size={16} />{t.starProject}</a><a className="footer-github" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><ExternalLink size={14} />github.com/ErfanNahidi/SIFT</a></div></footer>; }
 function SeverityTag({ severity, t }: { severity: string; t: Record<string, string> }) { return <span className={`severity-tag sev-${severity}`}><i />{severityLabel(severity, t)}</span>; }
 function RecordCard({ record, language, t, read, bookmarked, translation, onOpen, onBookmark }: { record: SiftRecord; language: Language; t: Record<string, string>; read: boolean; bookmarked: boolean; translation?: { title?: string; description?: string }; onOpen: () => void; onBookmark: () => void }) {
   const title = language === 'fa' ? translation?.title || record.title : record.title;
