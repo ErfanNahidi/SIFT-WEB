@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck,
-  CalendarDays, Check, ChevronDown, Database, ExternalLink, Globe2, Info, LayoutGrid,
+  Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, Download,
+  CalendarDays, Check, ChevronDown, CircleHelp, Database, ExternalLink, Globe2, Info, LayoutGrid,
   ListFilter, LoaderCircle, Search, Settings, Shield, SlidersHorizontal, Sun, Moon, Monitor, Star, X,
 } from 'lucide-react';
 import { databaseBaseUrl, loadDataset, loadPersianTranslations, type LoadedDataset, type SiftRecord } from './database';
 import { copy, type Language } from './i18n';
 import './styles.css';
 
-type Destination = 'feed' | 'updates' | 'watchlist' | 'settings';
+type Destination = 'feed' | 'updates' | 'watchlist' | 'downloads' | 'settings';
 type ThemeChoice = 'system' | 'light' | 'dark';
 type Filters = { sourceId: string; minimumCvss: number; product: string; year: string; month: string; day: string; after: string };
 type FilterPreset = { name: string; severity: string; filters: Filters };
@@ -123,9 +123,10 @@ function App() {
     { id: 'feed' as const, label: t.feed, icon: LayoutGrid },
     { id: 'updates' as const, label: t.updates, icon: Activity },
     { id: 'watchlist' as const, label: t.watchlist, icon: Bookmark },
+    { id: 'downloads' as const, label: t.download, icon: Download },
     { id: 'settings' as const, label: t.settings, icon: Settings },
   ];
-  const title = destination === 'settings' ? t.settingsTitle : destination === 'updates' ? t.updates : destination === 'watchlist' ? t.watchlist : t.latest;
+  const title = destination === 'settings' ? t.settingsTitle : destination === 'downloads' ? t.download : destination === 'updates' ? t.updates : destination === 'watchlist' ? t.watchlist : t.latest;
   const contentTitle = destination === 'feed' ? t.latest : title;
 
   return <div className={`app-shell ${isDark ? 'theme-dark' : 'theme-light'}`}>
@@ -152,7 +153,7 @@ function App() {
         </div>
       </header>
 
-      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : <>
+      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'downloads' ? <DownloadView t={t} language={language} /> : <>
         <section className="page-heading">
           <div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Shield size={14} /></span>{t.tagline}</div><h1>{contentTitle}</h1><p>{destination === 'feed' ? t.feedIntro : destination === 'updates' ? t.emptyUpdates : t.saved}</p></div>
           <div className="heading-meta"><div className="dataset-meta"><span className="meta-label">{t.database}</span><strong>#{dataset?.version ?? '—'}</strong></div><div className="meta-separator" /><div className="dataset-meta"><span className="meta-label">{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div></div>
@@ -224,6 +225,45 @@ function formatVersion(item: Record<string, unknown>) {
   const end = item.end_including ?? item.end_excluding;
   return `${product}${start ? `${item.start_excluding ? '>' : '≥'} ${start}` : '—'}${end ? ` · ${item.end_excluding ? '<' : '≤'} ${end}` : ''}`;
 }
+type AndroidRelease = { tag_name: string; name: string; html_url: string; body: string; published_at: string; apk: { name: string; size: number; url: string }; checksum: { name: string; url: string } | undefined };
+function DownloadView({ t, language }: { t: Record<string, string>; language: Language }) {
+  const [release, setRelease] = useState<AndroidRelease | null>(null);
+  const [loadingRelease, setLoadingRelease] = useState(true);
+  const [releaseError, setReleaseError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    setLoadingRelease(true); setReleaseError(false);
+    fetch('https://api.github.com/repos/ErfanNahidi/SIFT/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-cache', signal: controller.signal })
+      .then(async (response) => { if (!response.ok) throw new Error(`GitHub API ${response.status}`); return response.json() as Promise<unknown>; })
+      .then((value) => {
+        if (!Array.isArray(value)) throw new Error('Invalid release list');
+        const candidates = value.filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object' && !Array.isArray(item))
+          .filter((item) => item.draft !== true && Array.isArray(item.assets))
+          .map((item) => {
+            const assets = item.assets as unknown[];
+            const apk = assets.find((asset) => asset && typeof asset === 'object' && typeof (asset as Record<string, unknown>).name === 'string' && String((asset as Record<string, unknown>).name).toLowerCase().endsWith('.apk')) as Record<string, unknown> | undefined;
+            if (!apk || typeof apk.browser_download_url !== 'string' || !/^https:\/\/github\.com\/ErfanNahidi\/SIFT\/releases\/download\//i.test(apk.browser_download_url)) return null;
+            const checksum = assets.find((asset) => asset && typeof asset === 'object' && typeof (asset as Record<string, unknown>).name === 'string' && String((asset as Record<string, unknown>).name).toLowerCase().endsWith('.apk.sha256')) as Record<string, unknown> | undefined;
+            return { tag_name: String(item.tag_name || ''), name: String(item.name || item.tag_name || 'SIFT'), html_url: String(item.html_url || 'https://github.com/ErfanNahidi/SIFT/releases'), body: typeof item.body === 'string' ? item.body : '', published_at: String(item.published_at || item.created_at || ''), apk: { name: String(apk.name), size: Number(apk.size) || 0, url: apk.browser_download_url }, checksum: checksum && typeof checksum.browser_download_url === 'string' ? { name: String(checksum.name), url: checksum.browser_download_url } : undefined } satisfies AndroidRelease;
+          }).filter((item): item is AndroidRelease => item !== null)
+          .sort((a, b) => Date.parse(b.published_at || '') - Date.parse(a.published_at || ''));
+        setRelease(candidates[0] || null);
+      })
+      .catch(() => { if (!controller.signal.aborted) setReleaseError(true); })
+      .finally(() => { window.clearTimeout(timer); if (!controller.signal.aborted) setLoadingRelease(false); });
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [attempt]);
+  const formattedSize = release ? `${(release.apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
+  return <section className="download-page"><div className="page-heading download-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Download size={14} /></span>SIFT / ANDROID</div><h1>{t.downloadTitle}</h1><p>{language === 'fa' ? 'نسخهٔ رسمی را مستقیماً از انتشارهای GitHub دریافت کنید.' : 'Get the official Android build directly from GitHub Releases.'}</p></div><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer"><ExternalLink size={15} />{t.allReleases}</a></div>
+    <div className="download-content">{loadingRelease ? <div className="download-state"><LoaderCircle className="spin" size={27} /><p>{language === 'fa' ? 'در حال بررسی آخرین نسخه…' : 'Checking for the latest release…'}</p></div> : releaseError ? <div className="download-state"><div className="download-state-icon"><CircleHelp size={20} /></div><h2>{t.releaseError}</h2><p>{language === 'fa' ? 'اتصال به GitHub برقرار نشد.' : 'Could not connect to GitHub.'}</p><button className="primary-button" onClick={() => setAttempt((value) => value + 1)}><Activity size={15} />{t.tryAgain}</button></div> : release ? <>
+      <article className="release-card"><div className="release-banner"><div className="release-art"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" /></div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons"><a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{t.downloadApk}<ArrowDown size={15} /></a>{release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
+      <div className="download-source-note"><Shield size={16} /><p>{language === 'fa' ? 'فایل از انتشار رسمی SIFT در GitHub دریافت می‌شود. برای بررسی یکپارچگی، فایل SHA-256 کنار APK در دسترس است.' : 'The APK comes from the official SIFT GitHub release. Its SHA-256 checksum is available beside the APK.'}</p></div>
+    </> : <div className="download-state"><div className="download-state-icon"><Download size={20} /></div><h2>{t.noRelease}</h2><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer">{t.allReleases}<ArrowUpRight size={15} /></a></div>}</div>
+  </section>;
+}
+
 function SettingsView({ language, theme, visible, t, setLanguage, setTheme, setVisible, dataset, onRefresh }: { language: Language; theme: ThemeChoice; visible: string[]; t: Record<string, string>; setLanguage: (value: Language) => void; setTheme: (value: ThemeChoice) => void; setVisible: (value: string[]) => void; dataset?: LoadedDataset; onRefresh: () => void }) {
   const themes: [ThemeChoice, string, React.ElementType][] = [['system', t.system, Monitor], ['light', t.light, Sun], ['dark', t.dark, Moon]];
   return <section className="settings-page"><div className="page-heading settings-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Settings size={14} /></span>SIFT / PREFERENCES</div><h1>{t.settingsTitle}</h1><p>{t.settingsText}</p></div></div><div className="settings-grid"><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Sun size={18} /></div><div><h2>{t.theme}</h2><p>{language === 'fa' ? 'ظاهر برنامه را مطابق سلیقه تنظیم کنید.' : 'Choose how SIFT looks on this device.'}</p></div></div><div className="segmented-control">{themes.map(([id, label, Icon]) => <button key={id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}><Icon size={16} />{label}</button>)}</div></div><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Globe2 size={18} /></div><div><h2>{t.language}</h2><p>{language === 'fa' ? 'رابط فارسی راست‌چین است.' : 'Persian and English interface.'}</p></div></div><div className="segmented-control language-control"><button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>فارسی <span>RTL</span></button><button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>English <span>LTR</span></button></div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Shield size={18} /></div><div><h2>{t.visibleSeverity}</h2><p>{language === 'fa' ? 'شدت‌هایی را که در فهرست نمایش داده می‌شوند انتخاب کنید.' : 'Choose which severity levels appear in the feed.'}</p></div></div><div className="severity-settings">{severities.map((level) => <label key={level} className="severity-setting"><span className={`severity-setting-dot sev-${level}`} /><span>{severityLabel(level, t)}</span><input type="checkbox" checked={visible.includes(level)} onChange={(event) => setVisible(event.target.checked ? [...visible, level] : visible.filter((item) => item !== level))} /><i className="toggle-track" /></label>)}</div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Database size={18} /></div><div><h2>{t.database}</h2><p>{language === 'fa' ? 'منبع عمومی و نسخهٔ بارگذاری‌شده روی این دستگاه.' : 'Public source and the dataset loaded on this device.'}</p></div></div><div className="database-info"><div><span>{t.version}</span><strong>{dataset?.version || '—'}</strong></div><div><span>{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div><div><span>{t.generated}</span><strong>{dataset?.generatedAt ? formatDate(dataset.generatedAt, language) : '—'}</strong></div></div><div className="source-link-row"><a href={databaseBaseUrl()} target="_blank" rel="noreferrer"><ExternalLink size={15} />GitHub SIFT Database</a><button className="text-button" onClick={onRefresh}><Activity size={15} />{language === 'fa' ? 'تازه‌سازی داده‌ها' : 'Refresh data'}</button></div></div><div className="settings-footnote"><Info size={15} />{t.nvdNotice}</div></div></section>;
