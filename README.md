@@ -13,13 +13,13 @@ The production build is `npm run build`; preview it with `npm run preview`.
 
 ## Data source
 
-By default, the client reads the manifest and snapshot from:
+By default, the client reads the manifest, paginated records and Persian translations from the read-only D1 API namespace:
 
 ```text
-https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop
+https://web.siftapp.ir/database/v1
 ```
 
-To use another public mirror/branch, set `VITE_SIFT_DATABASE_BASE_URL` when building. The value is the repository root URL, without a trailing slash. The client reads `manifests/manifest.json`, follows its `latest_snapshot`, and falls back to IndexedDB if refresh fails. Persian record translations are requested from `translations/fa/latest.json`; the current source snapshot has no translations, so original record text is shown.
+To use another API base, set `VITE_SIFT_DATABASE_BASE_URL` when building. The value is the database namespace root, without a trailing slash. The client reads `/v1/manifest`, then follows the cursor through `/v1/records` and `/v1/translations/fa`. It falls back to IndexedDB if refresh fails.
 
 The dataset is untrusted input. Record descriptions are rendered as text, and external links are limited to HTTPS URLs. This is a read-only client and requires no token or backend.
 

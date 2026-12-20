@@ -34,11 +34,10 @@ type Envelope = {
   updated_at?: unknown;
   data?: unknown;
 };
-type Snapshot = { records?: unknown; dataset_version?: unknown; generated_at?: unknown };
-type Manifest = { latest_snapshot?: unknown; dataset_version?: unknown; generated_at?: unknown };
+type Manifest = { dataset_version?: unknown; generated_at?: unknown };
 export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean };
 
-const DEFAULT_BASE = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop';
+const DEFAULT_BASE = 'https://web.siftapp.ir/database';
 const BASE = (import.meta.env.VITE_SIFT_DATABASE_BASE_URL || DEFAULT_BASE).replace(/\/$/, '');
 const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
@@ -121,23 +120,24 @@ async function fetchJson(url: string): Promise<unknown> {
   return response.json() as Promise<unknown>;
 }
 async function fetchFresh(): Promise<LoadedDataset> {
-  let snapshotPath = 'snapshots/latest.json';
-  let manifest: Manifest | undefined;
-  try {
-    const value: unknown = await fetchJson(`${BASE}/manifests/manifest.json`);
-    if (isObject(value)) {
-      manifest = value as Manifest;
-      if (typeof manifest.latest_snapshot === 'string') snapshotPath = manifest.latest_snapshot;
-    }
-  } catch { /* Older mirrors can still be read through the stable snapshot path. */ }
-  const value: unknown = await fetchJson(`${BASE}/${snapshotPath.replace(/^\//, '')}`);
-  if (!isObject(value) || value.schema_version !== '1.0' || !Array.isArray((value as Snapshot).records)) throw new Error('Invalid SIFT snapshot');
-  const snapshot = value as Snapshot;
-  const rawRecords = snapshot.records as unknown[];
-  const records = rawRecords.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null).filter((item): item is SiftRecord => item !== null);
-  if (records.length === 0 && rawRecords.length > 0) throw new Error('Snapshot records could not be parsed');
-  const version = Number(snapshot.dataset_version ?? manifest?.dataset_version ?? 0) || 0;
-  const generatedAt = text(snapshot.generated_at, text(manifest?.generated_at));
+  const value: unknown = await fetchJson(`${BASE}/v1/manifest`);
+  if (!isObject(value) || value.schema_version !== '1.0') throw new Error('Invalid SIFT manifest');
+  const manifest = value as Manifest;
+  const records: SiftRecord[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = new URLSearchParams({ limit: '100' });
+    if (cursor) params.set('cursor', cursor);
+    const page: unknown = await fetchJson(`${BASE}/v1/records?${params}`);
+    if (!isObject(page) || !Array.isArray(page.records)) throw new Error('Invalid SIFT records page');
+    const parsed = page.records.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
+      .filter((item): item is SiftRecord => item !== null);
+    if (parsed.length !== page.records.length) throw new Error('SIFT records could not be parsed');
+    records.push(...parsed);
+    cursor = typeof page.next_cursor === 'string' ? page.next_cursor : undefined;
+  } while (cursor);
+  const version = Number(manifest.dataset_version ?? 0) || 0;
+  const generatedAt = text(manifest.generated_at);
   const dataset = { records, version, generatedAt, stale: false };
   memory = dataset;
   void writeCache(dataset);
@@ -159,16 +159,22 @@ export function loadDataset(force = false): Promise<LoadedDataset> {
 export function databaseBaseUrl(): string { return BASE; }
 export async function loadPersianTranslations(): Promise<Map<string, { title?: string; description?: string }>> {
   try {
-    const value: unknown = await fetchJson(`${BASE}/translations/fa/latest.json`);
-    if (!isObject(value) || !Array.isArray(value.translations)) return new Map();
     const translated = new Map<string, { title?: string; description?: string }>();
-    for (const item of value.translations) {
-      if (!isObject(item) || typeof item.record_id !== 'string') continue;
-      translated.set(item.record_id, {
-        title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
-        description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
-      });
-    }
+    let cursor: string | undefined;
+    do {
+      const params = new URLSearchParams({ limit: '500' });
+      if (cursor) params.set('cursor', cursor);
+      const value: unknown = await fetchJson(`${BASE}/v1/translations/fa?${params}`);
+      if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid translation page');
+      for (const item of value.translations) {
+        if (!isObject(item) || typeof item.record_id !== 'string') continue;
+        translated.set(item.record_id, {
+          title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
+          description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
+        });
+      }
+      cursor = typeof value.next_cursor === 'string' ? value.next_cursor : undefined;
+    } while (cursor);
     return translated;
   } catch { return new Map(); }
 }
