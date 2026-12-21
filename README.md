@@ -13,13 +13,13 @@ The production build is `npm run build`; preview it with `npm run preview`.
 
 ## Data source
 
-By default, the client reads the manifest, paginated records and Persian translations from the read-only D1 API namespace:
+By default, the client reads the manifest, paginated records and Persian translations from the public API gateway:
 
 ```text
-https://web.siftapp.ir/database/v1
+https://api.siftapp.ir/v1
 ```
 
-To use another API base, set `VITE_SIFT_DATABASE_BASE_URL` when building. The value is the database namespace root, without a trailing slash. The client reads `/v1/manifest`, then follows the cursor through `/v1/records` and `/v1/translations/fa`. It falls back to IndexedDB if refresh fails.
+To use another API base, set `VITE_SIFT_API_BASE_URL` when building. The legacy `VITE_SIFT_DATABASE_BASE_URL` is still accepted. The value is the API gateway root, without a trailing slash. The client reads `/v1/manifest`, then follows the cursor through `/v1/records` and `/v1/translations/fa`. It falls back to IndexedDB if refresh fails. The former `web.siftapp.ir/database/v1` endpoint remains available during migration. The `database.sift.ir` domain is reserved for the restricted data-access boundary and is not the public web client's gateway.
 
 The dataset is untrusted input. Record descriptions are rendered as text, and external links are limited to HTTPS URLs. This is a read-only client and requires no token or backend.
 

@@ -37,8 +37,8 @@ type Envelope = {
 type Manifest = { dataset_version?: unknown; generated_at?: unknown };
 export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean };
 
-const DEFAULT_BASE = 'https://web.siftapp.ir/database';
-const BASE = (import.meta.env.VITE_SIFT_DATABASE_BASE_URL || DEFAULT_BASE).replace(/\/$/, '');
+const DEFAULT_BASE = 'https://api.siftapp.ir';
+const BASE = (import.meta.env.VITE_SIFT_API_BASE_URL || import.meta.env.VITE_SIFT_DATABASE_BASE_URL || DEFAULT_BASE).replace(/\/$/, '');
 const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
 const CACHE_KEY = 'latest';
