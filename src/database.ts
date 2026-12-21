@@ -44,7 +44,7 @@ const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
 const CACHE_KEY = 'latest';
 const TRANSLATION_CACHE_KEY = 'fa';
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 60 * 1000;
 let inFlight: Promise<LoadedDataset> | undefined;
 let memory: LoadedDataset | undefined;
 let translationMemory: Map<string, { title?: string; description?: string }> | undefined;

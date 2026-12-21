@@ -22,7 +22,7 @@ function nativeShellRelease() {
       order: 'pre' as const,
       handler(html: string, context: { server?: unknown }) {
         if (context.server) return html;
-        const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.siftapp.ir https://api.github.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+        const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
         return html.replace('</head>', `<meta http-equiv="Content-Security-Policy" content="${policy}">\n  </head>`);
       },
     },
