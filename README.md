@@ -13,13 +13,14 @@ The production build is `npm run build`; preview it with `npm run preview`.
 
 ## Data source
 
-By default, the client reads the manifest, paginated records and Persian translations from the public API gateway:
+The client reads the versioned snapshot and Persian translations directly from the public `SIFT-Database` GitHub repository:
 
 ```text
-https://api.siftapp.ir/v1
+https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/latest.json
+https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json
 ```
 
-To use another API base, set `VITE_SIFT_API_BASE_URL` when building. The legacy `VITE_SIFT_DATABASE_BASE_URL` is still accepted. The value is the API gateway root, without a trailing slash. The client reads `/v1/manifest`, then follows the cursor through `/v1/records` and `/v1/translations/fa`. It falls back to IndexedDB if refresh fails. The former `web.siftapp.ir/database/v1` endpoint remains available during migration. The `database.sift.ir` domain is reserved for the restricted data-access boundary and is not the public web client's gateway.
+The English snapshot contains the version, generation timestamp and all records. The browser caches the parsed dataset and Persian translations in IndexedDB and uses cached records when GitHub is unavailable. The repository and raw files must remain publicly readable so Android WebView clients can load them without credentials.
 
 The dataset is untrusted input. Record descriptions are rendered as text, and external links are limited to HTTPS URLs. This is a read-only client and requires no token or backend.
 
@@ -29,4 +30,4 @@ The included workflow builds and deploys `main` to Pages on push and through man
 
 ## Product scope
 
-“Updates” is the Android unread-record view. The current public database snapshot contains vulnerability records and no distinct security-update/advisory dataset. Bookmarks, read state, language, theme and visible severities are stored locally in the browser and do not sync across devices.
+“Check for updates” compares the installed Android version with the latest APK release on GitHub and offers the APK when a newer release exists. Bookmarks, read state, language, theme and visible severities are stored locally in the browser and do not sync across devices.

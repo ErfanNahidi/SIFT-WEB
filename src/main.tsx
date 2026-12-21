@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, Download,
-  CalendarDays, Check, ChevronDown, CircleHelp, Database, ExternalLink, Globe2, Info, LayoutGrid,
+  CalendarDays, Check, ChevronDown, CircleHelp, Database, ExternalLink, Globe2, Info, LayoutGrid, RefreshCw,
   ListFilter, LoaderCircle, Search, Settings, Shield, SlidersHorizontal, Sun, Moon, Monitor, Star, X,
 } from 'lucide-react';
 import { databaseBaseUrl, loadDataset, loadPersianTranslations, type LoadedDataset, type SiftRecord } from './database';
@@ -10,7 +10,7 @@ import { copy, type Language } from './i18n';
 import { getNativeNotificationPermission, getNativePlatformInfo, isNativeShell, requestNative, requestNativeNotificationPermission, type NativePlatformInfo } from './native-bridge';
 import './styles.css';
 
-type Destination = 'feed' | 'watchlist' | 'downloads' | 'settings';
+type Destination = 'feed' | 'watchlist' | 'updates' | 'settings';
 type ThemeChoice = 'system' | 'light' | 'dark';
 type PublishedPeriod = 'today' | 'yesterday' | 'week' | 'month' | 'all';
 type Filters = { sourceId: string; minimumCvss: number; product: string; year: string; month: string; day: string; after: string };
@@ -94,7 +94,7 @@ function App() {
   const [query, setQuery] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setQuery(queryInput), 350); return () => window.clearTimeout(timer); }, [queryInput]);
   const [severity, setSeverity] = useState('');
-  const [publishedPeriod, setPublishedPeriod] = useState<PublishedPeriod>('today');
+  const [publishedPeriod, setPublishedPeriod] = useState<PublishedPeriod>('all');
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [presets, setPresets] = useState<FilterPreset[]>(() => { try { const value = JSON.parse(localStorage.getItem('sift-filter-presets') || '[]'); return Array.isArray(value) ? value.filter((item) => item && typeof item.name === 'string' && item.filters) : []; } catch { return []; } });
   const [showFilters, setShowFilters] = useState(false);
@@ -191,10 +191,10 @@ function App() {
   const nav = [
     { id: 'feed' as const, label: t.feed, icon: LayoutGrid },
     { id: 'watchlist' as const, label: t.watchlist, icon: Bookmark },
-    { id: 'downloads' as const, label: t.download, icon: Download },
+    { id: 'updates' as const, label: t.checkUpdates, icon: RefreshCw },
     { id: 'settings' as const, label: t.settings, icon: Settings },
   ];
-  const title = destination === 'settings' ? t.settingsTitle : destination === 'downloads' ? t.download : destination === 'watchlist' ? t.watchlist : t.cve;
+  const title = destination === 'settings' ? t.settingsTitle : destination === 'updates' ? t.checkUpdates : destination === 'watchlist' ? t.watchlist : t.cve;
   const contentTitle = title;
 
   return <div className={`app-shell ${isDark ? 'theme-dark' : 'theme-light'}`}>
@@ -221,7 +221,7 @@ function App() {
         </div>
       </header>
 
-      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'downloads' ? <DownloadView t={t} language={language} /> : <>
+      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'updates' ? <UpdateView t={t} language={language} /> : <>
         <section className="page-heading">
           <div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Shield size={14} /></span>{t.tagline}</div><h1>{contentTitle}</h1><p>{destination === 'feed' ? t.feedIntro : t.saved}</p></div>
           <div className="heading-meta"><div className="dataset-meta"><span className="meta-label">{t.database}</span><strong>#{dataset?.version ?? '—'}</strong></div><div className="meta-separator" /><div className="dataset-meta"><span className="meta-label">{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div></div>
@@ -298,12 +298,53 @@ function formatVersion(item: Record<string, unknown>) {
   return `${product}${start ? `${item.start_excluding ? '>' : '≥'} ${start}` : '—'}${end ? ` · ${item.end_excluding ? '<' : '≤'} ${end}` : ''}`;
 }
 type AndroidRelease = { tag_name: string; name: string; html_url: string; body: string; published_at: string; apk: { name: string; size: number; url: string }; checksum: { name: string; url: string } | undefined };
-function DownloadView({ t, language }: { t: Record<string, string>; language: Language }) {
+type ParsedVersion = { parts: number[]; prerelease: string[] | null };
+function parseVersion(value: string): ParsedVersion | null {
+  const match = value.trim().replace(/^v/i, '').match(/^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!match) return null;
+  return {
+    parts: match[1].split('.').map(Number),
+    prerelease: match[2]?.toLowerCase().split('.') ?? null,
+  };
+}
+function compareVersions(left: string, right: string): number | null {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  if (!a || !b) return null;
+  for (let index = 0; index < Math.max(a.parts.length, b.parts.length); index++) {
+    const difference = (a.parts[index] ?? 0) - (b.parts[index] ?? 0);
+    if (difference) return Math.sign(difference);
+  }
+  if (a.prerelease === null || b.prerelease === null) {
+    return a.prerelease === b.prerelease ? 0 : a.prerelease === null ? 1 : -1;
+  }
+  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index++) {
+    const leftPart = a.prerelease[index];
+    const rightPart = b.prerelease[index];
+    if (leftPart === undefined || rightPart === undefined) return leftPart === rightPart ? 0 : leftPart === undefined ? -1 : 1;
+    const leftNumber = /^\d+$/.test(leftPart) ? Number(leftPart) : null;
+    const rightNumber = /^\d+$/.test(rightPart) ? Number(rightPart) : null;
+    if (leftNumber !== null && rightNumber !== null) {
+      if (leftNumber !== rightNumber) return leftNumber < rightNumber ? -1 : 1;
+    } else if (leftNumber !== null || rightNumber !== null) {
+      return leftNumber !== null ? -1 : 1;
+    } else if (leftPart !== rightPart) {
+      return leftPart < rightPart ? -1 : 1;
+    }
+  }
+  return 0;
+}
+function UpdateView({ t, language }: { t: Record<string, string>; language: Language }) {
   const [release, setRelease] = useState<AndroidRelease | null>(null);
   const [loadingRelease, setLoadingRelease] = useState(true);
   const [releaseError, setReleaseError] = useState(false);
+  const nativeShell = isNativeShell();
+  const [installedVersion, setInstalledVersion] = useState<string | null>(null);
+  const [versionLoading, setVersionLoading] = useState(nativeShell);
+  const [versionError, setVersionError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 12000);
     setLoadingRelease(true); setReleaseError(false);
@@ -323,15 +364,35 @@ function DownloadView({ t, language }: { t: Record<string, string>; language: La
           .sort((a, b) => Date.parse(b.published_at || '') - Date.parse(a.published_at || ''));
         setRelease(candidates[0] || null);
       })
-      .catch(() => { if (!controller.signal.aborted) setReleaseError(true); })
-      .finally(() => { window.clearTimeout(timer); if (!controller.signal.aborted) setLoadingRelease(false); });
-    return () => { window.clearTimeout(timer); controller.abort(); };
+      .catch(() => { if (active) setReleaseError(true); })
+      .finally(() => { window.clearTimeout(timer); if (active) setLoadingRelease(false); });
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
   }, [attempt]);
+  useEffect(() => {
+    if (!nativeShell) return;
+    let active = true;
+    setVersionLoading(true);
+    setVersionError(false);
+    void getNativePlatformInfo().then((info) => {
+      if (!active) return;
+      setInstalledVersion(info?.appVersion || null);
+      setVersionError(!info?.appVersion);
+    }).catch(() => {
+      if (active) setVersionError(true);
+    }).finally(() => {
+      if (active) setVersionLoading(false);
+    });
+    return () => { active = false; };
+  }, [attempt, nativeShell]);
+  const versionComparison = nativeShell && installedVersion && release
+    ? compareVersions(installedVersion, release.tag_name)
+    : null;
+  const updateAvailable = !nativeShell || versionComparison !== null && versionComparison < 0;
   const formattedSize = release ? `${(release.apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
-  return <section className="download-page"><div className="page-heading download-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Download size={14} /></span>SIFT / ANDROID</div><h1>{t.downloadTitle}</h1><p>{language === 'fa' ? 'نسخهٔ رسمی را مستقیماً از انتشارهای GitHub دریافت کنید.' : 'Get the official Android build directly from GitHub Releases.'}</p></div><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer"><ExternalLink size={15} />{t.allReleases}</a></div>
-    <div className="download-content">{loadingRelease ? <div className="download-state"><LoaderCircle className="spin" size={27} /><p>{language === 'fa' ? 'در حال بررسی آخرین نسخه…' : 'Checking for the latest release…'}</p></div> : releaseError ? <div className="download-state"><div className="download-state-icon"><CircleHelp size={20} /></div><h2>{t.releaseError}</h2><p>{language === 'fa' ? 'اتصال به GitHub برقرار نشد.' : 'Could not connect to GitHub.'}</p><button className="primary-button" onClick={() => setAttempt((value) => value + 1)}><Activity size={15} />{t.tryAgain}</button></div> : release ? <>
-      <article className="release-card"><div className="release-banner"><div className="release-art"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" /></div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons"><a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{t.downloadApk}<ArrowDown size={15} /></a>{release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
-      <div className="download-source-note"><Shield size={16} /><p>{language === 'fa' ? 'فایل از انتشار رسمی SIFT در GitHub دریافت می‌شود. برای بررسی یکپارچگی، فایل SHA-256 کنار APK در دسترس است.' : 'The APK comes from the official SIFT GitHub release. Its SHA-256 checksum is available beside the APK.'}</p></div>
+  return <section className="download-page"><div className="page-heading download-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><RefreshCw size={14} /></span>SIFT / ANDROID</div><h1>{t.checkUpdates}</h1><p>{t.checkUpdatesDescription}</p></div><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer"><ExternalLink size={15} />{t.allReleases}</a></div>
+    <div className="download-content">{loadingRelease || (nativeShell && versionLoading) ? <div className="download-state"><LoaderCircle className="spin" size={27} /><p>{t.checkingUpdates}</p></div> : releaseError || (nativeShell && versionError) ? <div className="download-state"><div className="download-state-icon"><CircleHelp size={20} /></div><h2>{nativeShell && versionError ? t.appVersionError : t.releaseError}</h2><p>{nativeShell && versionError ? t.appVersionErrorHint : language === 'fa' ? 'اتصال به GitHub برقرار نشد.' : 'Could not connect to GitHub.'}</p><button className="primary-button" onClick={() => setAttempt((value) => value + 1)}><Activity size={15} />{t.tryAgain}</button></div> : release ? <>
+      <article className="release-card"><div className="release-banner"><div className="release-art"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" /></div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons">{nativeShell && installedVersion && <span className="installed-version">{t.installedVersion}: {installedVersion}</span>}{updateAvailable ? <a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{nativeShell ? t.updateApk : t.downloadApk}<ArrowDown size={15} /></a> : nativeShell && versionComparison === null ? <p className="update-status update-status-error">{t.versionCompareError}</p> : <p className="update-status">{t.noUpdateAvailable}</p>}{updateAvailable && release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{updateAvailable && release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
+      {updateAvailable && <div className="download-source-note"><Shield size={16} /><p>{language === 'fa' ? 'فایل از انتشار رسمی SIFT در GitHub دریافت می‌شود. برای بررسی یکپارچگی، فایل SHA-256 کنار APK در دسترس است.' : 'The APK comes from the official SIFT GitHub release. Its SHA-256 checksum is available beside the APK.'}</p></div>}
     </> : <div className="download-state"><div className="download-state-icon"><Download size={20} /></div><h2>{t.noRelease}</h2><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer">{t.allReleases}<ArrowUpRight size={15} /></a></div>}</div>
   </section>;
 }

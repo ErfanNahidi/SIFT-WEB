@@ -34,11 +34,12 @@ type Envelope = {
   updated_at?: unknown;
   data?: unknown;
 };
-type Manifest = { dataset_version?: unknown; generated_at?: unknown };
+type Snapshot = { schema_version?: unknown; dataset_version?: unknown; generated_at?: unknown; records?: unknown };
 export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean; cachedAt?: number };
 
-const DEFAULT_BASE = 'https://api.siftapp.ir';
-const BASE = (import.meta.env.VITE_SIFT_API_BASE_URL || import.meta.env.VITE_SIFT_DATABASE_BASE_URL || DEFAULT_BASE).replace(/\/$/, '');
+const DATABASE_REPO_URL = 'https://github.com/ErfanNahidi/SIFT-Database';
+const SNAPSHOT_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/latest.json';
+const PERSIAN_TRANSLATIONS_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json';
 const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
 const CACHE_KEY = 'latest';
@@ -130,24 +131,17 @@ async function fetchJson(url: string, cache: RequestCache = 'default'): Promise<
 }
 async function fetchFresh(force = false): Promise<LoadedDataset> {
   const cache: RequestCache = force ? 'reload' : 'default';
-  const value: unknown = await fetchJson(`${BASE}/v1/manifest`, cache);
-  if (!isObject(value) || value.schema_version !== '1.0') throw new Error('Invalid SIFT manifest');
-  const manifest = value as Manifest;
-  const records: SiftRecord[] = [];
-  let cursor: string | undefined;
-  do {
-    const params = new URLSearchParams({ limit: '100' });
-    if (cursor) params.set('cursor', cursor);
-    const page: unknown = await fetchJson(`${BASE}/v1/records?${params}`, cache);
-    if (!isObject(page) || !Array.isArray(page.records)) throw new Error('Invalid SIFT records page');
-    const parsed = page.records.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
-      .filter((item): item is SiftRecord => item !== null);
-    if (parsed.length !== page.records.length) throw new Error('SIFT records could not be parsed');
-    records.push(...parsed);
-    cursor = typeof page.next_cursor === 'string' ? page.next_cursor : undefined;
-  } while (cursor);
-  const version = Number(manifest.dataset_version ?? 0) || 0;
-  const generatedAt = text(manifest.generated_at);
+  const value: unknown = await fetchJson(SNAPSHOT_URL, cache);
+  if (!isObject(value) || value.schema_version !== '1.0' || !Array.isArray(value.records)) {
+    throw new Error('Invalid SIFT database snapshot');
+  }
+  const rawRecords = value.records;
+  const snapshot = value as Snapshot;
+  const records = rawRecords.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
+    .filter((item): item is SiftRecord => item !== null);
+  if (!records.length || records.length !== rawRecords.length) throw new Error('SIFT snapshot records could not be parsed');
+  const version = Number(snapshot.dataset_version ?? 0) || 0;
+  const generatedAt = text(snapshot.generated_at);
   const dataset = { records, version, generatedAt, stale: false, cachedAt: Date.now() };
   memory = dataset;
   void writeCache(dataset);
@@ -175,7 +169,7 @@ export function loadDataset(force = false): Promise<LoadedDataset> {
   })().finally(() => { inFlight = undefined; });
   return inFlight;
 }
-export function databaseBaseUrl(): string { return BASE; }
+export function databaseBaseUrl(): string { return DATABASE_REPO_URL; }
 export async function loadPersianTranslations(): Promise<Map<string, { title?: string; description?: string }>> {
   if (translationMemory && Date.now() - translationMemoryAt < CACHE_TTL_MS) return translationMemory;
   if (translationInFlight) return translationInFlight;
@@ -200,21 +194,15 @@ export async function loadPersianTranslations(): Promise<Map<string, { title?: s
 
     try {
       const translated = new Map<string, { title?: string; description?: string }>();
-      let cursor: string | undefined;
-      do {
-        const params = new URLSearchParams({ limit: '500' });
-        if (cursor) params.set('cursor', cursor);
-        const value: unknown = await fetchJson(`${BASE}/v1/translations/fa?${params}`);
-        if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid translation page');
-        for (const item of value.translations) {
-          if (!isObject(item) || typeof item.record_id !== 'string') continue;
-          translated.set(item.record_id, {
-            title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
-            description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
-          });
-        }
-        cursor = typeof value.next_cursor === 'string' ? value.next_cursor : undefined;
-      } while (cursor);
+      const value: unknown = await fetchJson(PERSIAN_TRANSLATIONS_URL);
+      if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid SIFT translation snapshot');
+      for (const item of value.translations) {
+        if (!isObject(item) || typeof item.record_id !== 'string') continue;
+        translated.set(item.record_id, {
+          title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
+          description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
+        });
+      }
       translationMemory = translated;
       translationMemoryAt = Date.now();
       if ('indexedDB' in window) {

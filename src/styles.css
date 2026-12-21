@@ -327,6 +327,9 @@ body[data-theme='light'] .segmented-control button.selected { color: #0a2b4b; ba
 .release-notes { padding: 17px 23px 20px; border-top: 1px solid var(--line-soft); }
 .release-notes h3 { margin: 0 0 8px; color: var(--text); font-size: 11px; font-weight: 600; }
 .release-notes p { max-height: 210px; overflow: auto; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.installed-version, .update-status { margin: 0; color: var(--muted); font-size: 11px; }
+.update-status { color: #9dcf4c; }
+.update-status-error { color: var(--orange); }
 .download-source-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 11px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: var(--surface-2); }
 .download-source-note svg { flex: 0 0 auto; margin-top: 2px; color: var(--accent); }
 .download-source-note p { margin: 0; font-size: 9px; line-height: 1.8; }
