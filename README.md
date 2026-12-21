@@ -20,7 +20,7 @@ https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/la
 https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json
 ```
 
-The English snapshot contains the version, generation timestamp and all records. The browser caches the parsed dataset and Persian translations in IndexedDB and uses cached records when GitHub is unavailable. The repository and raw files must remain publicly readable so Android WebView clients can load them without credentials.
+The English snapshot contains the version, generation timestamp and all records. The browser caches the parsed dataset and Persian translations in IndexedDB and uses cached records when GitHub is unavailable. If `raw.githubusercontent.com` is unreachable, the client retries through GitHub's public Contents API with the raw media type. The repository and files must remain publicly readable so Android WebView clients can load them without credentials.
 
 The dataset is untrusted input. Record descriptions are rendered as text, and external links are limited to HTTPS URLs. This is a read-only client and requires no token or backend.
 

@@ -40,6 +40,8 @@ export type LoadedDataset = { records: SiftRecord[]; version: number; generatedA
 const DATABASE_REPO_URL = 'https://github.com/ErfanNahidi/SIFT-Database';
 const SNAPSHOT_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/latest.json';
 const PERSIAN_TRANSLATIONS_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json';
+const SNAPSHOT_API_URL = 'https://api.github.com/repos/ErfanNahidi/SIFT-Database/contents/snapshots/latest.json?ref=develop';
+const PERSIAN_TRANSLATIONS_API_URL = 'https://api.github.com/repos/ErfanNahidi/SIFT-Database/contents/translations/fa/latest.json?ref=develop';
 const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
 const CACHE_KEY = 'latest';
@@ -124,14 +126,18 @@ async function writeCache(dataset: LoadedDataset): Promise<void> {
     db.close();
   } catch { /* The in-memory and HTTP caches remain available. */ }
 }
-async function fetchJson(url: string, cache: RequestCache = 'default'): Promise<unknown> {
-  const response = await fetch(url, { headers: { Accept: 'application/json' }, cache });
+async function fetchJson(url: string, cache: RequestCache = 'default', accept = 'application/json'): Promise<unknown> {
+  const response = await fetch(url, { headers: { Accept: accept }, cache });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json() as Promise<unknown>;
 }
+async function fetchGithubFile(rawUrl: string, apiUrl: string, cache: RequestCache = 'default'): Promise<unknown> {
+  try { return await fetchJson(rawUrl, cache); }
+  catch { return fetchJson(apiUrl, cache, 'application/vnd.github.raw+json'); }
+}
 async function fetchFresh(force = false): Promise<LoadedDataset> {
   const cache: RequestCache = force ? 'reload' : 'default';
-  const value: unknown = await fetchJson(SNAPSHOT_URL, cache);
+  const value: unknown = await fetchGithubFile(SNAPSHOT_URL, SNAPSHOT_API_URL, cache);
   if (!isObject(value) || value.schema_version !== '1.0' || !Array.isArray(value.records)) {
     throw new Error('Invalid SIFT database snapshot');
   }
@@ -194,7 +200,7 @@ export async function loadPersianTranslations(): Promise<Map<string, { title?: s
 
     try {
       const translated = new Map<string, { title?: string; description?: string }>();
-      const value: unknown = await fetchJson(PERSIAN_TRANSLATIONS_URL);
+      const value: unknown = await fetchGithubFile(PERSIAN_TRANSLATIONS_URL, PERSIAN_TRANSLATIONS_API_URL);
       if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid SIFT translation snapshot');
       for (const item of value.translations) {
         if (!isObject(item) || typeof item.record_id !== 'string') continue;
