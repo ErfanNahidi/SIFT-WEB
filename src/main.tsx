@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, BookmarkCheck, Download,
@@ -107,6 +107,7 @@ function App() {
   const [selected, setSelected] = useState<SiftRecord | null>(null);
   const [translationMap, setTranslationMap] = useState<Map<string, { title?: string; description?: string }>>(() => new Map());
   const [visibleCount, setVisibleCount] = useState(30);
+  const pullStartY = useRef<number | null>(null);
   const t = copy[language];
   const isDark = theme === 'dark' || (theme === 'system' && systemDark);
 
@@ -188,6 +189,27 @@ function App() {
   const toggleBookmark = (id: string) => setBookmarks((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const toggleRead = (id: string) => setRead((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const openRecord = (record: SiftRecord) => { setSelected(record); if (!read.includes(record.id)) setRead((current) => [...current, record.id]); };
+  const navigateBack = () => {
+    if (selected) setSelected(null);
+    else if (showFilters) setShowFilters(false);
+    else if (destination !== 'feed') setDestination('feed');
+  };
+  useEffect(() => {
+    const handleAppBack = () => navigateBack();
+    window.addEventListener('sift:back', handleAppBack);
+    return () => window.removeEventListener('sift:back', handleAppBack);
+  }, [selected, showFilters, destination]);
+  const handlePullStart = (event: React.TouchEvent<HTMLElement>) => {
+    pullStartY.current = window.scrollY <= 0 && event.touches.length === 1 ? event.touches[0].clientY : null;
+  };
+  const handlePullEnd = (event: React.TouchEvent<HTMLElement>) => {
+    const startY = pullStartY.current;
+    pullStartY.current = null;
+    const endY = event.changedTouches[0]?.clientY;
+    if (startY !== null && endY !== undefined && window.scrollY <= 0 && endY - startY >= 72 && !loading) {
+      void refresh(true);
+    }
+  };
   const nav = [
     { id: 'feed' as const, label: t.feed, icon: LayoutGrid },
     { id: 'watchlist' as const, label: t.watchlist, icon: Bookmark },
@@ -211,15 +233,16 @@ function App() {
       <div className="sidebar-foot"><span>v{dataset?.version || '—'}</span><span className="foot-divider" /> <span>SIFT Intelligence</span></div>
     </aside>
 
-    <main className="main-area">
+    <main className="main-area" onTouchStart={handlePullStart} onTouchEnd={handlePullEnd} onTouchCancel={() => { pullStartY.current = null; }}>
       <header className="topbar">
-        <div className="breadcrumb"><span className="breadcrumb-root">SIFT</span><span className="crumb-slash">/</span><span>{title}</span></div>
+        <div className="breadcrumb">{destination !== 'feed' && <button className="breadcrumb-back" aria-label={t.back} onClick={navigateBack}><ArrowRight size={15} />{t.back}</button>}<span className="breadcrumb-root">SIFT</span><span className="crumb-slash">/</span><span>{title}</span></div>
         <div className="top-actions">
           <span className="source-status"><i />{t.online}</span>
           <button className="icon-button" aria-label={t.settings} onClick={() => setDestination('settings')}><Settings size={18} /></button>
           <button className="lang-switch" onClick={() => setLanguage(language === 'fa' ? 'en' : 'fa')}><Globe2 size={16} /><span>{language === 'fa' ? 'EN' : 'فا'}</span></button>
         </div>
       </header>
+      {loading && dataset && <div className="refreshing-banner"><LoaderCircle className="spin" size={15} />{t.loading}</div>}
 
       {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'updates' ? <UpdateView t={t} language={language} /> : <>
         <section className="page-heading">
@@ -261,8 +284,14 @@ function App() {
 }
 function hasFilters(filters: Filters) { return filters.minimumCvss > 0 || Object.entries(filters).some(([key, value]) => key !== 'minimumCvss' && Boolean(value)); }
 function activeFilterCount(filters: Filters) { return Number(filters.minimumCvss > 0) + Object.entries(filters).filter(([key, value]) => key !== 'minimumCvss' && Boolean(value)).length; }
-function Brand({ language }: { language: Language }) { return <div className="brand"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="" /><div><strong>SIFT</strong><span>{language === 'fa' ? 'هوشمندی امنیتی' : 'SECURITY INTELLIGENCE'}</span></div></div>; }
-function SiteFooter({ t }: { t: Record<string, string> }) { return <footer className="site-footer"><div className="footer-creator"><img src={`${import.meta.env.BASE_URL}erfan-avatar.png`} alt="Erfan Nahidi" /><div><span className="footer-kicker">{t.developer}</span><strong>Made with ❤️ by Erfan Nahidi</strong><small>{t.copyright}</small></div></div><div className="footer-links"><a className="footer-contact" href="mailto:contact@siftapp.ir"><ExternalLink size={14} />{t.contact}</a><a className="footer-star" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><Star size={16} />{t.starProject}</a><a className="footer-github" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><ExternalLink size={14} />github.com/ErfanNahidi/SIFT</a></div></footer>; }
+function Brand({ language }: { language: Language }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  return <div className="brand">{logoFailed ? <span className="brand-mark">S</span> : <img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="" onError={() => setLogoFailed(true)} />}<div><strong>SIFT</strong><span>{language === 'fa' ? 'هوشمندی امنیتی' : 'SECURITY INTELLIGENCE'}</span></div></div>;
+}
+function SiteFooter({ t }: { t: Record<string, string> }) {
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  return <footer className="site-footer"><div className="footer-creator">{avatarFailed ? <span className="footer-avatar-fallback">EN</span> : <img src={`${import.meta.env.BASE_URL}erfan-avatar.png`} alt="Erfan Nahidi" onError={() => setAvatarFailed(true)} />}<div><span className="footer-kicker">{t.developer}</span><strong>Made with ❤️ by Erfan Nahidi</strong><small>{t.copyright}</small></div></div><div className="footer-links"><a className="footer-contact" href="mailto:contact@siftapp.ir"><ExternalLink size={14} />{t.contact}</a><a className="footer-star" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><Star size={16} />{t.starProject}</a><a className="footer-github" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><ExternalLink size={14} />github.com/ErfanNahidi/SIFT</a></div></footer>;
+}
 function SeverityTag({ severity, t }: { severity: string; t: Record<string, string> }) { return <span className={`severity-tag sev-${severity}`}><i />{severityLabel(severity, t)}</span>; }
 function RecordCard({ record, language, t, read, bookmarked, translation, onOpen, onBookmark }: { record: SiftRecord; language: Language; t: Record<string, string>; read: boolean; bookmarked: boolean; translation?: { title?: string; description?: string }; onOpen: () => void; onBookmark: () => void }) {
   const title = language === 'fa' ? translation?.title || record.title : record.title;
@@ -336,6 +365,7 @@ function compareVersions(left: string, right: string): number | null {
 }
 function UpdateView({ t, language }: { t: Record<string, string>; language: Language }) {
   const [release, setRelease] = useState<AndroidRelease | null>(null);
+  const [releaseLogoFailed, setReleaseLogoFailed] = useState(false);
   const [loadingRelease, setLoadingRelease] = useState(true);
   const [releaseError, setReleaseError] = useState(false);
   const nativeShell = isNativeShell();
@@ -391,7 +421,7 @@ function UpdateView({ t, language }: { t: Record<string, string>; language: Lang
   const formattedSize = release ? `${(release.apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
   return <section className="download-page"><div className="page-heading download-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><RefreshCw size={14} /></span>SIFT / ANDROID</div><h1>{t.checkUpdates}</h1><p>{t.checkUpdatesDescription}</p></div><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer"><ExternalLink size={15} />{t.allReleases}</a></div>
     <div className="download-content">{loadingRelease || (nativeShell && versionLoading) ? <div className="download-state"><LoaderCircle className="spin" size={27} /><p>{t.checkingUpdates}</p></div> : releaseError || (nativeShell && versionError) ? <div className="download-state"><div className="download-state-icon"><CircleHelp size={20} /></div><h2>{nativeShell && versionError ? t.appVersionError : t.releaseError}</h2><p>{nativeShell && versionError ? t.appVersionErrorHint : language === 'fa' ? 'اتصال به GitHub برقرار نشد.' : 'Could not connect to GitHub.'}</p><button className="primary-button" onClick={() => setAttempt((value) => value + 1)}><Activity size={15} />{t.tryAgain}</button></div> : release ? <>
-      <article className="release-card"><div className="release-banner"><div className="release-art"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" /></div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons">{nativeShell && installedVersion && <span className="installed-version">{t.installedVersion}: {installedVersion}</span>}{updateAvailable ? <a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{nativeShell ? t.updateApk : t.downloadApk}<ArrowDown size={15} /></a> : nativeShell && versionComparison === null ? <p className="update-status update-status-error">{t.versionCompareError}</p> : <p className="update-status">{t.noUpdateAvailable}</p>}{updateAvailable && release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{updateAvailable && release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
+      <article className="release-card"><div className="release-banner"><div className="release-art">{releaseLogoFailed ? <span className="release-logo-fallback">S</span> : <img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" onError={() => setReleaseLogoFailed(true)} />}</div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons">{nativeShell && installedVersion && <span className="installed-version">{t.installedVersion}: {installedVersion}</span>}{updateAvailable ? <a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{nativeShell ? t.updateApk : t.downloadApk}<ArrowDown size={15} /></a> : nativeShell && versionComparison === null ? <p className="update-status update-status-error">{t.versionCompareError}</p> : <p className="update-status">{t.noUpdateAvailable}</p>}{updateAvailable && release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{updateAvailable && release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
       {updateAvailable && <div className="download-source-note"><Shield size={16} /><p>{language === 'fa' ? 'فایل از انتشار رسمی SIFT در GitHub دریافت می‌شود. برای بررسی یکپارچگی، فایل SHA-256 کنار APK در دسترس است.' : 'The APK comes from the official SIFT GitHub release. Its SHA-256 checksum is available beside the APK.'}</p></div>}
     </> : <div className="download-state"><div className="download-state-icon"><Download size={20} /></div><h2>{t.noRelease}</h2><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer">{t.allReleases}<ArrowUpRight size={15} /></a></div>}</div>
   </section>;
