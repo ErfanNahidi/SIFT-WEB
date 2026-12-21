@@ -9,7 +9,7 @@ import { databaseBaseUrl, loadDataset, loadPersianTranslations, type LoadedDatas
 import { copy, type Language } from './i18n';
 import './styles.css';
 
-type Destination = 'feed' | 'updates' | 'watchlist' | 'downloads' | 'settings';
+type Destination = 'feed' | 'watchlist' | 'downloads' | 'settings';
 type ThemeChoice = 'system' | 'light' | 'dark';
 type Filters = { sourceId: string; minimumCvss: number; product: string; year: string; month: string; day: string; after: string };
 type FilterPreset = { name: string; severity: string; filters: Filters };
@@ -35,7 +35,6 @@ function relativeDate(value: string, language: Language) {
   if (language === 'fa') return days === 0 ? 'امروز' : `${new Intl.NumberFormat('fa-IR').format(days)} روز پیش`;
   return days === 0 ? 'Today' : `${days}d ago`;
 }
-function recentCutoff() { const date = new Date(); date.setUTCHours(0, 0, 0, 0); date.setUTCDate(date.getUTCDate() - 30); return date.toISOString().slice(0, 10); }
 function severityLabel(severity: string, t: Record<string, string>) { return t[severity] || t.unknown; }
 
 function App() {
@@ -73,8 +72,11 @@ function App() {
   };
   useEffect(() => { void refresh(); }, []);
   useEffect(() => {
-    if (language !== 'fa') return;
-    void loadPersianTranslations().then((map) => setTranslationMap(map));
+    let active = true;
+    if (language !== 'fa') { setTranslationMap(new Map()); return () => { active = false; }; }
+    setTranslationMap(new Map());
+    void loadPersianTranslations().then((map) => { if (active) setTranslationMap(map); }).catch(() => { if (active) setTranslationMap(new Map()); });
+    return () => { active = false; };
   }, [language]);
   useEffect(() => { document.documentElement.lang = language; document.documentElement.dir = language === 'fa' ? 'rtl' : 'ltr'; }, [language]);
   useEffect(() => { const media = window.matchMedia('(prefers-color-scheme: dark)'); const update = () => setSystemDark(media.matches); media.addEventListener('change', update); return () => media.removeEventListener('change', update); }, []);
@@ -89,14 +91,9 @@ function App() {
 
   const records = useMemo(() => {
     if (!dataset) return [];
-    const cutoff = recentCutoff();
     const queryText = normalize(query);
-    const historicalRequested = Boolean(queryText || filters.after || filters.year || filters.month || filters.day);
     const filtered = dataset.records.filter((record) => {
-      const isRead = read.includes(record.id);
       if (destination === 'watchlist' && !bookmarks.includes(record.id)) return false;
-      if (destination === 'updates' && isRead) return false;
-      if (destination !== 'watchlist' && !historicalRequested && record.publishedAt < cutoff) return false;
       if (!visible.includes(record.severity)) return false;
       if (severity && record.severity !== severity) return false;
       if (filters.sourceId && !record.sourceIds.some((source) => normalize(source).includes(normalize(filters.sourceId)))) return false;
@@ -108,26 +105,25 @@ function App() {
       if (filters.after && record.publishedAt.slice(0, 10) < digits(filters.after)) return false;
       if (queryText) {
         const translated = translationMap.get(record.id);
-        const haystack = normalize([record.id, record.title, record.description, record.sourceIds.join(' '), record.publishedAt, record.products.join(' '), translated?.title || '', translated?.description || ''].join(' '));
+        const haystack = normalize([record.id, record.title, record.description, record.sourceIds.join(' '), record.publishedAt, record.products.join(' '), language === 'fa' ? translated?.title || '' : '', language === 'fa' ? translated?.description || '' : ''].join(' '));
         if (!haystack.includes(queryText)) return false;
       }
       return true;
     });
-    return filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
-  }, [dataset, destination, query, severity, filters, visible, bookmarks, read, translationMap]);
+    return filtered.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id));
+  }, [dataset, destination, query, severity, filters, visible, bookmarks, translationMap, language]);
 
   const toggleBookmark = (id: string) => setBookmarks((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const toggleRead = (id: string) => setRead((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const openRecord = (record: SiftRecord) => { setSelected(record); if (!read.includes(record.id)) setRead((current) => [...current, record.id]); };
   const nav = [
     { id: 'feed' as const, label: t.feed, icon: LayoutGrid },
-    { id: 'updates' as const, label: t.updates, icon: Activity },
     { id: 'watchlist' as const, label: t.watchlist, icon: Bookmark },
     { id: 'downloads' as const, label: t.download, icon: Download },
     { id: 'settings' as const, label: t.settings, icon: Settings },
   ];
-  const title = destination === 'settings' ? t.settingsTitle : destination === 'downloads' ? t.download : destination === 'updates' ? t.updates : destination === 'watchlist' ? t.watchlist : t.latest;
-  const contentTitle = destination === 'feed' ? t.latest : title;
+  const title = destination === 'settings' ? t.settingsTitle : destination === 'downloads' ? t.download : destination === 'watchlist' ? t.watchlist : t.cve;
+  const contentTitle = title;
 
   return <div className={`app-shell ${isDark ? 'theme-dark' : 'theme-light'}`}>
     <aside className="sidebar">
@@ -135,7 +131,7 @@ function App() {
       <div className="side-label">{t.overview}</div>
       <nav className="side-nav" aria-label={t.overview}>
         {nav.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-item ${destination === id ? 'active' : ''}`} onClick={() => { setDestination(id); setSelected(null); }}>
-          <Icon size={18} strokeWidth={destination === id ? 2.2 : 1.8} /><span>{label}</span>{id === 'updates' && <span className="nav-count">{Math.max(0, records.filter((r) => !read.includes(r.id)).length)}</span>}
+          <Icon size={18} strokeWidth={destination === id ? 2.2 : 1.8} /><span>{label}</span>
         </button>)}
       </nav>
       <div className="sidebar-spacer" />
@@ -155,7 +151,7 @@ function App() {
 
       {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'downloads' ? <DownloadView t={t} language={language} /> : <>
         <section className="page-heading">
-          <div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Shield size={14} /></span>{t.tagline}</div><h1>{contentTitle}</h1><p>{destination === 'feed' ? t.feedIntro : destination === 'updates' ? t.emptyUpdates : t.saved}</p></div>
+          <div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Shield size={14} /></span>{t.tagline}</div><h1>{contentTitle}</h1><p>{destination === 'feed' ? t.feedIntro : t.saved}</p></div>
           <div className="heading-meta"><div className="dataset-meta"><span className="meta-label">{t.database}</span><strong>#{dataset?.version ?? '—'}</strong></div><div className="meta-separator" /><div className="dataset-meta"><span className="meta-label">{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div></div>
         </section>
         <div className="content-wrap">
@@ -167,13 +163,13 @@ function App() {
             <div className="severity-pills">
               {[['', t.all], ...severities.map((item) => [item, severityLabel(item, t)] as [string, string])].map(([value, label]) => <button key={value || 'all'} className={`severity-pill ${severity === value ? 'selected' : ''} ${value ? `sev-${value}` : ''}`} onClick={() => setSeverity(value)}>{value && <i />}{label}</button>)}
             </div>
-            <div className="list-sort"><ArrowDown size={14} />{t.sort}</div>
+            <div className="list-sort"><ArrowDown size={14} />{t.sortPublished}</div>
           </div>
 
           {error && !dataset ? <div className="state-panel error-panel"><div className="state-icon error"><Database /></div><h2>{t.failed}</h2><p>{t.dataError}</p><button className="primary-button" onClick={() => void refresh(true)}><ArrowUpRight size={16} />{t.retry}</button></div> : loading && !dataset ? <div className="state-panel"><LoaderCircle className="spin" size={28} /><p>{t.loading}</p></div> : <>
             {dataset?.stale && <div className="stale-banner"><Info size={16} />{t.stale}<button onClick={() => void refresh(true)}>{t.retry}</button></div>}
-            <div className="results-heading"><div><h2>{destination === 'feed' ? t.latest : title}</h2><span className="result-count">{new Intl.NumberFormat(appLocale(language)).format(records.length)} {t.results}</span></div><span className="updated-at"><span className="status-dot" />{dataset?.generatedAt ? `${t.generated} ${formatDate(dataset.generatedAt, language)}` : ''}</span></div>
-            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : destination === 'updates' && !queryInput ? t.emptyUpdates : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity) && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
+            <div className="results-heading"><div><h2>{destination === 'feed' ? t.cve : title}</h2><span className="result-count">{new Intl.NumberFormat(appLocale(language)).format(records.length)} {t.results}</span></div><span className="updated-at"><span className="status-dot" />{dataset?.generatedAt ? `${t.generated} ${formatDate(dataset.generatedAt, language)}` : ''}</span></div>
+            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity) && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
             {records.length > visibleCount && <button className="load-more" onClick={() => setVisibleCount((count) => count + 30)}>{t.showMore}<ChevronDown size={16} /></button>}
           </>}
         </div>
@@ -190,7 +186,7 @@ function App() {
 function hasFilters(filters: Filters) { return filters.minimumCvss > 0 || Object.entries(filters).some(([key, value]) => key !== 'minimumCvss' && Boolean(value)); }
 function activeFilterCount(filters: Filters) { return Number(filters.minimumCvss > 0) + Object.entries(filters).filter(([key, value]) => key !== 'minimumCvss' && Boolean(value)).length; }
 function Brand({ language }: { language: Language }) { return <div className="brand"><img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="" /><div><strong>SIFT</strong><span>{language === 'fa' ? 'هوشمندی امنیتی' : 'SECURITY INTELLIGENCE'}</span></div></div>; }
-function SiteFooter({ t }: { t: Record<string, string> }) { return <footer className="site-footer"><div className="footer-creator"><img src={`${import.meta.env.BASE_URL}erfan-avatar.png`} alt="Erfan Nahidi" /><div><span className="footer-kicker">{t.developer}</span><strong>Made with ❤️ by Erfan Nahidi</strong><small>{t.copyright}</small></div></div><div className="footer-links"><a className="footer-star" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><Star size={16} />{t.starProject}</a><a className="footer-github" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><ExternalLink size={14} />github.com/ErfanNahidi/SIFT</a></div></footer>; }
+function SiteFooter({ t }: { t: Record<string, string> }) { return <footer className="site-footer"><div className="footer-creator"><img src={`${import.meta.env.BASE_URL}erfan-avatar.png`} alt="Erfan Nahidi" /><div><span className="footer-kicker">{t.developer}</span><strong>Made with ❤️ by Erfan Nahidi</strong><small>{t.copyright}</small></div></div><div className="footer-links"><a className="footer-contact" href="mailto:contact@siftapp.ir"><ExternalLink size={14} />{t.contact}</a><a className="footer-star" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><Star size={16} />{t.starProject}</a><a className="footer-github" href="https://github.com/ErfanNahidi/SIFT" target="_blank" rel="noreferrer"><ExternalLink size={14} />github.com/ErfanNahidi/SIFT</a></div></footer>; }
 function SeverityTag({ severity, t }: { severity: string; t: Record<string, string> }) { return <span className={`severity-tag sev-${severity}`}><i />{severityLabel(severity, t)}</span>; }
 function RecordCard({ record, language, t, read, bookmarked, translation, onOpen, onBookmark }: { record: SiftRecord; language: Language; t: Record<string, string>; read: boolean; bookmarked: boolean; translation?: { title?: string; description?: string }; onOpen: () => void; onBookmark: () => void }) {
   const title = language === 'fa' ? translation?.title || record.title : record.title;
