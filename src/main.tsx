@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { databaseBaseUrl, loadDataset, loadPersianTranslations, type LoadedDataset, type SiftRecord } from './database';
 import { copy, type Language } from './i18n';
+import { getNativeNotificationPermission, getNativePlatformInfo, isNativeShell, requestNative, requestNativeNotificationPermission, type NativePlatformInfo } from './native-bridge';
 import './styles.css';
 
 type Destination = 'feed' | 'watchlist' | 'downloads' | 'settings';
@@ -51,6 +52,35 @@ function matchesPublishedPeriod(publishedAt: string, period: PublishedPeriod, la
   return publishedDay >= utcDayKey(weekStart) && publishedDay <= todayKey;
 }
 function severityLabel(severity: string, t: Record<string, string>) { return t[severity] || t.unknown; }
+function activeServiceWorkerRelease(timeoutMs = 1200): Promise<string | null> {
+  return new Promise((resolve) => {
+    const worker = navigator.serviceWorker.controller;
+    if (!worker) { resolve(null); return; }
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => { channel.port1.close(); resolve(null); }, timeoutMs);
+    channel.port1.onmessage = (event: MessageEvent<{ release_id?: unknown }>) => {
+      window.clearTimeout(timer);
+      channel.port1.close();
+      resolve(typeof event.data?.release_id === 'string' ? event.data.release_id : null);
+    };
+    worker.postMessage({ type: 'get_release_id' }, [channel.port2]);
+  });
+}
+async function waitForServiceWorkerRelease(releaseId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await activeServiceWorkerRelease() === releaseId) return true;
+    if (attempt < 2) await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(done, 1800);
+      function done() {
+        window.clearTimeout(timer);
+        navigator.serviceWorker.removeEventListener('controllerchange', done);
+        resolve();
+      }
+      navigator.serviceWorker.addEventListener('controllerchange', done, { once: true });
+    });
+  }
+  return false;
+}
 
 function App() {
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('sift-language') === 'en' ? 'en' : 'fa');
@@ -94,6 +124,31 @@ function App() {
     void loadPersianTranslations().then((map) => { if (active) setTranslationMap(map); }).catch(() => { if (active) setTranslationMap(new Map()); });
     return () => { active = false; };
   }, [language]);
+  useEffect(() => {
+    const recordId = new URLSearchParams(window.location.search).get('cve');
+    if (!recordId || !dataset) return;
+    const record = dataset.records.find((item) => item.id.toLowerCase() === recordId.toLowerCase());
+    if (record) {
+      setSelected(record);
+      setRead((current) => current.includes(record.id) ? current : [...current, record.id]);
+    }
+  }, [dataset]);
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    let active = true;
+    void (async () => {
+      if (!('serviceWorker' in navigator)) return;
+      await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+      await navigator.serviceWorker.ready;
+      if (!isNativeShell()) return;
+      const response = await fetch('/sift-release.json', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Release metadata unavailable');
+      const release = await response.json() as { release_id?: unknown };
+      if (typeof release.release_id !== 'string' || !await waitForServiceWorkerRelease(release.release_id)) return;
+      if (active) await requestNative('frontendReady', { release_id: release.release_id });
+    })().catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   useEffect(() => { document.documentElement.lang = language; document.documentElement.dir = language === 'fa' ? 'rtl' : 'ltr'; }, [language]);
   useEffect(() => { const media = window.matchMedia('(prefers-color-scheme: dark)'); const update = () => setSystemDark(media.matches); media.addEventListener('change', update); return () => media.removeEventListener('change', update); }, []);
   useEffect(() => { document.body.dataset.theme = isDark ? 'dark' : 'light'; }, [isDark]);
@@ -283,7 +338,22 @@ function DownloadView({ t, language }: { t: Record<string, string>; language: La
 
 function SettingsView({ language, theme, visible, t, setLanguage, setTheme, setVisible, dataset, onRefresh }: { language: Language; theme: ThemeChoice; visible: string[]; t: Record<string, string>; setLanguage: (value: Language) => void; setTheme: (value: ThemeChoice) => void; setVisible: (value: string[]) => void; dataset?: LoadedDataset; onRefresh: () => void }) {
   const themes: [ThemeChoice, string, React.ElementType][] = [['system', t.system, Monitor], ['light', t.light, Sun], ['dark', t.dark, Moon]];
-  return <section className="settings-page"><div className="page-heading settings-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Settings size={14} /></span>SIFT / PREFERENCES</div><h1>{t.settingsTitle}</h1><p>{t.settingsText}</p></div></div><div className="settings-grid"><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Sun size={18} /></div><div><h2>{t.theme}</h2><p>{language === 'fa' ? 'ظاهر برنامه را مطابق سلیقه تنظیم کنید.' : 'Choose how SIFT looks on this device.'}</p></div></div><div className="segmented-control">{themes.map(([id, label, Icon]) => <button key={id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}><Icon size={16} />{label}</button>)}</div></div><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Globe2 size={18} /></div><div><h2>{t.language}</h2><p>{language === 'fa' ? 'رابط فارسی راست‌چین است.' : 'Persian and English interface.'}</p></div></div><div className="segmented-control language-control"><button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>فارسی <span>RTL</span></button><button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>English <span>LTR</span></button></div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Shield size={18} /></div><div><h2>{t.visibleSeverity}</h2><p>{language === 'fa' ? 'شدت‌هایی را که در فهرست نمایش داده می‌شوند انتخاب کنید.' : 'Choose which severity levels appear in the feed.'}</p></div></div><div className="severity-settings">{severities.map((level) => <label key={level} className="severity-setting"><span className={`severity-setting-dot sev-${level}`} /><span>{severityLabel(level, t)}</span><input type="checkbox" checked={visible.includes(level)} onChange={(event) => setVisible(event.target.checked ? [...visible, level] : visible.filter((item) => item !== level))} /><i className="toggle-track" /></label>)}</div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Database size={18} /></div><div><h2>{t.database}</h2><p>{language === 'fa' ? 'منبع عمومی و نسخهٔ بارگذاری‌شده روی این دستگاه.' : 'Public source and the dataset loaded on this device.'}</p></div></div><div className="database-info"><div><span>{t.version}</span><strong>{dataset?.version || '—'}</strong></div><div><span>{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div><div><span>{t.generated}</span><strong>{dataset?.generatedAt ? formatDate(dataset.generatedAt, language) : '—'}</strong></div></div><div className="source-link-row"><a href={databaseBaseUrl()} target="_blank" rel="noreferrer"><ExternalLink size={15} />GitHub SIFT Database</a><button className="text-button" onClick={onRefresh}><Activity size={15} />{language === 'fa' ? 'تازه‌سازی داده‌ها' : 'Refresh data'}</button></div></div><div className="settings-footnote"><Info size={15} />{t.nvdNotice}</div></div></section>;
+  return <section className="settings-page"><div className="page-heading settings-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Settings size={14} /></span>SIFT / PREFERENCES</div><h1>{t.settingsTitle}</h1><p>{t.settingsText}</p></div></div><div className="settings-grid"><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Sun size={18} /></div><div><h2>{t.theme}</h2><p>{language === 'fa' ? 'ظاهر برنامه را مطابق سلیقه تنظیم کنید.' : 'Choose how SIFT looks on this device.'}</p></div></div><div className="segmented-control">{themes.map(([id, label, Icon]) => <button key={id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}><Icon size={16} />{label}</button>)}</div></div><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Globe2 size={18} /></div><div><h2>{t.language}</h2><p>{language === 'fa' ? 'رابط فارسی راست‌چین است.' : 'Persian and English interface.'}</p></div></div><div className="segmented-control language-control"><button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>فارسی <span>RTL</span></button><button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>English <span>LTR</span></button></div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Shield size={18} /></div><div><h2>{t.visibleSeverity}</h2><p>{language === 'fa' ? 'شدت‌هایی را که در فهرست نمایش داده می‌شوند انتخاب کنید.' : 'Choose which severity levels appear in the feed.'}</p></div></div><div className="severity-settings">{severities.map((level) => <label key={level} className="severity-setting"><span className={`severity-setting-dot sev-${level}`} /><span>{severityLabel(level, t)}</span><input type="checkbox" checked={visible.includes(level)} onChange={(event) => setVisible(event.target.checked ? [...visible, level] : visible.filter((item) => item !== level))} /><i className="toggle-track" /></label>)}</div></div>{isNativeShell() && <NativeShellSettings language={language} />}<div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Database size={18} /></div><div><h2>{t.database}</h2><p>{language === 'fa' ? 'منبع عمومی و نسخهٔ بارگذاری‌شده روی این دستگاه.' : 'Public source and the dataset loaded on this device.'}</p></div></div><div className="database-info"><div><span>{t.version}</span><strong>{dataset?.version || '—'}</strong></div><div><span>{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div><div><span>{t.generated}</span><strong>{dataset?.generatedAt ? formatDate(dataset.generatedAt, language) : '—'}</strong></div></div><div className="source-link-row"><a href={databaseBaseUrl()} target="_blank" rel="noreferrer"><ExternalLink size={15} />GitHub SIFT Database</a><button className="text-button" onClick={onRefresh}><Activity size={15} />{language === 'fa' ? 'تازه‌سازی داده‌ها' : 'Refresh data'}</button></div></div><div className="settings-footnote"><Info size={15} />{t.nvdNotice}</div></div></section>;
 }
+
+function NativeShellSettings({ language }: { language: Language }) {
+  const [platform, setPlatform] = useState<NativePlatformInfo | null>(null);
+  const [permission, setPermission] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    void Promise.all([getNativePlatformInfo(), getNativeNotificationPermission()]).then(([info, granted]) => {
+      if (active) { setPlatform(info); setPermission(granted); }
+    });
+    return () => { active = false; };
+  }, []);
+  const enableNotifications = async () => setPermission(await requestNativeNotificationPermission());
+  return <div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Activity size={18} /></div><div><h2>{language === 'fa' ? 'پوستهٔ اندروید' : 'Android shell'}</h2><p>{language === 'fa' ? 'دسترسی محدود و امن به قابلیت‌های بومی دستگاه.' : 'Secure, limited access to native device capabilities.'}</p></div></div><div className="database-info"><div><span>{language === 'fa' ? 'نسخهٔ پوسته' : 'Shell version'}</span><strong>{platform?.shellVersion || '—'}</strong></div><div><span>{language === 'fa' ? 'نسخهٔ برنامه' : 'App version'}</span><strong>{platform?.appVersion || '—'}</strong></div><div><span>{language === 'fa' ? 'اعلان‌ها' : 'Notifications'}</span><strong>{permission === null ? '—' : permission ? (language === 'fa' ? 'فعال' : 'Allowed') : (language === 'fa' ? 'غیرفعال' : 'Off')}</strong></div></div>{permission === false && <button className="text-button" onClick={() => void enableNotifications()}>{language === 'fa' ? 'درخواست اجازهٔ اعلان' : 'Request notification permission'}</button>}</div>;
+}
+
 function createRootApp() { createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>); }
 createRootApp();
