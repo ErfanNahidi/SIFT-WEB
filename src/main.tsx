@@ -11,6 +11,7 @@ import './styles.css';
 
 type Destination = 'feed' | 'watchlist' | 'downloads' | 'settings';
 type ThemeChoice = 'system' | 'light' | 'dark';
+type PublishedPeriod = 'today' | 'yesterday' | 'week' | 'month' | 'all';
 type Filters = { sourceId: string; minimumCvss: number; product: string; year: string; month: string; day: string; after: string };
 type FilterPreset = { name: string; severity: string; filters: Filters };
 const emptyFilters: Filters = { sourceId: '', minimumCvss: 0, product: '', year: '', month: '', day: '', after: '' };
@@ -35,6 +36,20 @@ function relativeDate(value: string, language: Language) {
   if (language === 'fa') return days === 0 ? 'امروز' : `${new Intl.NumberFormat('fa-IR').format(days)} روز پیش`;
   return days === 0 ? 'Today' : `${days}d ago`;
 }
+function utcDayKey(date: Date) { return date.toISOString().slice(0, 10); }
+function matchesPublishedPeriod(publishedAt: string, period: PublishedPeriod, language: Language) {
+  if (period === 'all') return true;
+  const publishedDay = publishedAt.slice(0, 10);
+  const today = new Date();
+  const todayKey = utcDayKey(today);
+  if (period === 'today') return publishedDay === todayKey;
+  if (period === 'yesterday') { const yesterday = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 1)); return publishedDay === utcDayKey(yesterday); }
+  if (period === 'month') return publishedDay.slice(0, 7) === todayKey.slice(0, 7);
+  const weekday = today.getUTCDay();
+  const daysSinceStart = language === 'fa' ? (weekday + 1) % 7 : (weekday + 6) % 7;
+  const weekStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - daysSinceStart));
+  return publishedDay >= utcDayKey(weekStart) && publishedDay <= todayKey;
+}
 function severityLabel(severity: string, t: Record<string, string>) { return t[severity] || t.unknown; }
 
 function App() {
@@ -49,6 +64,7 @@ function App() {
   const [query, setQuery] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setQuery(queryInput), 350); return () => window.clearTimeout(timer); }, [queryInput]);
   const [severity, setSeverity] = useState('');
+  const [publishedPeriod, setPublishedPeriod] = useState<PublishedPeriod>('all');
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [presets, setPresets] = useState<FilterPreset[]>(() => { try { const value = JSON.parse(localStorage.getItem('sift-filter-presets') || '[]'); return Array.isArray(value) ? value.filter((item) => item && typeof item.name === 'string' && item.filters) : []; } catch { return []; } });
   const [showFilters, setShowFilters] = useState(false);
@@ -87,13 +103,14 @@ function App() {
   useEffect(() => { localStorage.setItem('sift-read', JSON.stringify(read)); }, [read]);
   useEffect(() => { localStorage.setItem('sift-visible-severity', JSON.stringify(visible)); }, [visible]);
   useEffect(() => { localStorage.setItem('sift-filter-presets', JSON.stringify(presets)); }, [presets]);
-  useEffect(() => { setVisibleCount(30); }, [query, severity, destination, filters]);
+  useEffect(() => { setVisibleCount(30); }, [query, severity, destination, filters, publishedPeriod]);
 
   const records = useMemo(() => {
     if (!dataset) return [];
     const queryText = normalize(query);
     const filtered = dataset.records.filter((record) => {
       if (destination === 'watchlist' && !bookmarks.includes(record.id)) return false;
+      if (!matchesPublishedPeriod(record.publishedAt, publishedPeriod, language)) return false;
       if (!visible.includes(record.severity)) return false;
       if (severity && record.severity !== severity) return false;
       if (filters.sourceId && !record.sourceIds.some((source) => normalize(source).includes(normalize(filters.sourceId)))) return false;
@@ -111,7 +128,7 @@ function App() {
       return true;
     });
     return filtered.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id));
-  }, [dataset, destination, query, severity, filters, visible, bookmarks, translationMap, language]);
+  }, [dataset, destination, query, severity, filters, visible, bookmarks, translationMap, language, publishedPeriod]);
 
   const toggleBookmark = (id: string) => setBookmarks((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   const toggleRead = (id: string) => setRead((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
@@ -165,11 +182,15 @@ function App() {
             </div>
             <div className="list-sort"><ArrowDown size={14} />{t.sortPublished}</div>
           </div>
+          <div className="period-filter" role="group" aria-label={t.publishedPeriod}>
+            <span>{t.publishedPeriod}:</span>
+            {([['today', t.today], ['yesterday', t.yesterday], ['week', t.thisWeek], ['month', t.thisMonth], ['all', t.all]] as [PublishedPeriod, string][]).map(([period, label]) => <button key={period} type="button" className={publishedPeriod === period ? 'selected' : ''} aria-pressed={publishedPeriod === period} onClick={() => setPublishedPeriod(period)}>{label}</button>)}
+          </div>
 
           {error && !dataset ? <div className="state-panel error-panel"><div className="state-icon error"><Database /></div><h2>{t.failed}</h2><p>{t.dataError}</p><button className="primary-button" onClick={() => void refresh(true)}><ArrowUpRight size={16} />{t.retry}</button></div> : loading && !dataset ? <div className="state-panel"><LoaderCircle className="spin" size={28} /><p>{t.loading}</p></div> : <>
             {dataset?.stale && <div className="stale-banner"><Info size={16} />{t.stale}<button onClick={() => void refresh(true)}>{t.retry}</button></div>}
             <div className="results-heading"><div><h2>{destination === 'feed' ? t.cve : title}</h2><span className="result-count">{new Intl.NumberFormat(appLocale(language)).format(records.length)} {t.results}</span></div><span className="updated-at"><span className="status-dot" />{dataset?.generatedAt ? `${t.generated} ${formatDate(dataset.generatedAt, language)}` : ''}</span></div>
-            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity) && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
+            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity || publishedPeriod !== 'all') && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); setPublishedPeriod('all'); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
             {records.length > visibleCount && <button className="load-more" onClick={() => setVisibleCount((count) => count + 30)}>{t.showMore}<ChevronDown size={16} /></button>}
           </>}
         </div>

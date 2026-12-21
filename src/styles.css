@@ -341,3 +341,5 @@ body[data-theme='light'] .segmented-control button.selected { color: #0a2b4b; ba
 }
 
 .footer-contact { display:inline-flex; align-items:center; gap:7px; color:var(--accent); font-size:9px; text-decoration:none; padding:0 10px; min-height:34px; border:1px solid var(--line); border-radius:6px; background:var(--surface); } .footer-contact:hover { border-color:#4a6378; }
+.period-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-14px 0 24px;color:var(--subtle);font-size:9px}.period-filter>span{margin-inline-end:3px}.period-filter button{min-height:29px;padding:0 10px;border:1px solid var(--line);border-radius:6px;color:var(--muted);background:var(--surface);font-size:9px;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease}.period-filter button:hover{border-color:#4b6172;color:var(--text)}.period-filter button.selected{border-color:#385b73;color:#d4e9ff;background:#162a3a}body[data-theme='light'] .period-filter button.selected{color:#0a2b4b;background:#d7e9ff}
+@media(max-width:760px){.period-filter{gap:5px;margin:-8px 0 19px}.period-filter button{min-height:28px;padding:0 8px;font-size:8px}}
