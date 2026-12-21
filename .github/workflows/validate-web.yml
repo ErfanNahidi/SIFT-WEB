@@ -1,0 +1,42 @@
+name: Validate SIFT Web shell integration
+
+on:
+  push:
+    branches: [main, 'feat/android-webview-shell']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl --fail --location --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$SOURCE_REPOSITORY/tarball/$SOURCE_REF" \
+            --output "$RUNNER_TEMP/sift-web-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/sift-web-source.tar.gz" --strip-components=1 -C "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.19.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Validate Android release manifest and offline assets
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const release = JSON.parse(fs.readFileSync("dist/sift-release.json", "utf8"));
+            if (release.release_status !== "active" || release.minimum_shell_version !== "1.0.0" || release.supported_api_version !== "v1") throw new Error("Invalid SIFT shell release contract");
+            for (const asset of release.assets) if (!fs.existsSync(`dist/${asset.startsWith("/") ? asset.slice(1) : asset}`)) throw new Error(`Missing precache asset: ${asset}`);
+          '

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sift.app",
+      "sha256_cert_fingerprints": [
+        "A1:1F:29:06:72:03:5C:41:86:E9:3B:8E:04:80:BB:85:64:81:5D:E3:35:4F:0E:34:E0:98:0D:A8:D8:DF:F7:2A"
+      ]
+    }
+  }
+]
