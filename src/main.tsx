@@ -64,7 +64,7 @@ function App() {
   const [query, setQuery] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setQuery(queryInput), 350); return () => window.clearTimeout(timer); }, [queryInput]);
   const [severity, setSeverity] = useState('');
-  const [publishedPeriod, setPublishedPeriod] = useState<PublishedPeriod>('all');
+  const [publishedPeriod, setPublishedPeriod] = useState<PublishedPeriod>('today');
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [presets, setPresets] = useState<FilterPreset[]>(() => { try { const value = JSON.parse(localStorage.getItem('sift-filter-presets') || '[]'); return Array.isArray(value) ? value.filter((item) => item && typeof item.name === 'string' && item.filters) : []; } catch { return []; } });
   const [showFilters, setShowFilters] = useState(false);

@@ -35,15 +35,20 @@ type Envelope = {
   data?: unknown;
 };
 type Manifest = { dataset_version?: unknown; generated_at?: unknown };
-export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean };
+export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean; cachedAt?: number };
 
 const DEFAULT_BASE = 'https://api.siftapp.ir';
 const BASE = (import.meta.env.VITE_SIFT_API_BASE_URL || import.meta.env.VITE_SIFT_DATABASE_BASE_URL || DEFAULT_BASE).replace(/\/$/, '');
 const DB_NAME = 'sift-web-cache';
 const STORE = 'datasets';
 const CACHE_KEY = 'latest';
+const TRANSLATION_CACHE_KEY = 'fa';
+const CACHE_TTL_MS = 5 * 60 * 1000;
 let inFlight: Promise<LoadedDataset> | undefined;
 let memory: LoadedDataset | undefined;
+let translationMemory: Map<string, { title?: string; description?: string }> | undefined;
+let translationMemoryAt = 0;
+let translationInFlight: Promise<Map<string, { title?: string; description?: string }>> | undefined;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -80,8 +85,12 @@ function normalizeRecord(envelope: Envelope): SiftRecord | null {
 }
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+    const request = indexedDB.open(DB_NAME, 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+      if (!db.objectStoreNames.contains('translations')) db.createObjectStore('translations');
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -114,13 +123,14 @@ async function writeCache(dataset: LoadedDataset): Promise<void> {
     db.close();
   } catch { /* The in-memory and HTTP caches remain available. */ }
 }
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { headers: { Accept: 'application/json' } });
+async function fetchJson(url: string, cache: RequestCache = 'default'): Promise<unknown> {
+  const response = await fetch(url, { headers: { Accept: 'application/json' }, cache });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json() as Promise<unknown>;
 }
-async function fetchFresh(): Promise<LoadedDataset> {
-  const value: unknown = await fetchJson(`${BASE}/v1/manifest`);
+async function fetchFresh(force = false): Promise<LoadedDataset> {
+  const cache: RequestCache = force ? 'reload' : 'default';
+  const value: unknown = await fetchJson(`${BASE}/v1/manifest`, cache);
   if (!isObject(value) || value.schema_version !== '1.0') throw new Error('Invalid SIFT manifest');
   const manifest = value as Manifest;
   const records: SiftRecord[] = [];
@@ -128,7 +138,7 @@ async function fetchFresh(): Promise<LoadedDataset> {
   do {
     const params = new URLSearchParams({ limit: '100' });
     if (cursor) params.set('cursor', cursor);
-    const page: unknown = await fetchJson(`${BASE}/v1/records?${params}`);
+    const page: unknown = await fetchJson(`${BASE}/v1/records?${params}`, cache);
     if (!isObject(page) || !Array.isArray(page.records)) throw new Error('Invalid SIFT records page');
     const parsed = page.records.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
       .filter((item): item is SiftRecord => item !== null);
@@ -138,43 +148,92 @@ async function fetchFresh(): Promise<LoadedDataset> {
   } while (cursor);
   const version = Number(manifest.dataset_version ?? 0) || 0;
   const generatedAt = text(manifest.generated_at);
-  const dataset = { records, version, generatedAt, stale: false };
+  const dataset = { records, version, generatedAt, stale: false, cachedAt: Date.now() };
   memory = dataset;
   void writeCache(dataset);
   return dataset;
 }
 export function loadDataset(force = false): Promise<LoadedDataset> {
-  if (memory && !force) return Promise.resolve(memory);
+  if (!force && memory?.cachedAt && Date.now() - memory.cachedAt < CACHE_TTL_MS) return Promise.resolve(memory);
   if (!force && inFlight) return inFlight;
-  inFlight = fetchFresh().catch(async (error: unknown) => {
-    const cached = await readCache();
-    if (cached?.records?.length) {
-      memory = { ...cached, stale: true };
-      return memory;
+  inFlight = (async () => {
+    if (!force) {
+      const cached = await readCache();
+      if (cached?.records?.length && cached.cachedAt && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+        memory = cached;
+        return cached;
+      }
     }
-    throw error;
-  }).finally(() => { inFlight = undefined; });
+    return fetchFresh(force).catch(async (error: unknown) => {
+      const cached = await readCache();
+      if (cached?.records?.length) {
+        memory = { ...cached, stale: true };
+        return memory;
+      }
+      throw error;
+    });
+  })().finally(() => { inFlight = undefined; });
   return inFlight;
 }
 export function databaseBaseUrl(): string { return BASE; }
 export async function loadPersianTranslations(): Promise<Map<string, { title?: string; description?: string }>> {
-  try {
-    const translated = new Map<string, { title?: string; description?: string }>();
-    let cursor: string | undefined;
-    do {
-      const params = new URLSearchParams({ limit: '500' });
-      if (cursor) params.set('cursor', cursor);
-      const value: unknown = await fetchJson(`${BASE}/v1/translations/fa?${params}`);
-      if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid translation page');
-      for (const item of value.translations) {
-        if (!isObject(item) || typeof item.record_id !== 'string') continue;
-        translated.set(item.record_id, {
-          title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
-          description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
+  if (translationMemory && Date.now() - translationMemoryAt < CACHE_TTL_MS) return translationMemory;
+  if (translationInFlight) return translationInFlight;
+  translationInFlight = (async () => {
+    try {
+      if ('indexedDB' in window) {
+        const db = await openDb();
+        const cached = await new Promise<{ entries?: Array<[string, { title?: string; description?: string }]>; cachedAt?: number } | undefined>((resolve, reject) => {
+          const tx = db.transaction('translations', 'readonly');
+          const req = tx.objectStore('translations').get(TRANSLATION_CACHE_KEY);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
         });
+        db.close();
+        if (cached?.entries && cached.cachedAt && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+          translationMemory = new Map(cached.entries);
+          translationMemoryAt = cached.cachedAt;
+          return translationMemory;
+        }
       }
-      cursor = typeof value.next_cursor === 'string' ? value.next_cursor : undefined;
-    } while (cursor);
-    return translated;
-  } catch { return new Map(); }
+    } catch { /* Continue with the HTTP cache. */ }
+
+    try {
+      const translated = new Map<string, { title?: string; description?: string }>();
+      let cursor: string | undefined;
+      do {
+        const params = new URLSearchParams({ limit: '500' });
+        if (cursor) params.set('cursor', cursor);
+        const value: unknown = await fetchJson(`${BASE}/v1/translations/fa?${params}`);
+        if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid translation page');
+        for (const item of value.translations) {
+          if (!isObject(item) || typeof item.record_id !== 'string') continue;
+          translated.set(item.record_id, {
+            title: typeof item.title === 'string' && item.title.trim() ? item.title : undefined,
+            description: typeof item.description === 'string' && item.description.trim() ? item.description : undefined,
+          });
+        }
+        cursor = typeof value.next_cursor === 'string' ? value.next_cursor : undefined;
+      } while (cursor);
+      translationMemory = translated;
+      translationMemoryAt = Date.now();
+      if ('indexedDB' in window) {
+        try {
+          const db = await openDb();
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction('translations', 'readwrite');
+            tx.objectStore('translations').put({ entries: Array.from(translated.entries()), cachedAt: translationMemoryAt }, TRANSLATION_CACHE_KEY);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+          });
+          db.close();
+        } catch { /* Keep the in-memory cache. */ }
+      }
+      return translated;
+    } catch {
+      return new Map();
+    }
+  })().finally(() => { translationInFlight = undefined; });
+  return translationInFlight;
 }
