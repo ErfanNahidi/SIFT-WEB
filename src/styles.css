@@ -353,3 +353,57 @@ body[data-theme='light'] .segmented-control button.selected { color: #0a2b4b; ba
 .footer-contact { display:inline-flex; align-items:center; gap:7px; color:var(--accent); font-size:9px; text-decoration:none; padding:0 10px; min-height:34px; border:1px solid var(--line); border-radius:6px; background:var(--surface); } .footer-contact:hover { border-color:#4a6378; }
 .period-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-14px 0 24px;color:var(--subtle);font-size:9px}.period-filter>span{margin-inline-end:3px}.period-filter button{min-height:29px;padding:0 10px;border:1px solid var(--line);border-radius:6px;color:var(--muted);background:var(--surface);font-size:9px;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease}.period-filter button:hover{border-color:#4b6172;color:var(--text)}.period-filter button.selected{border-color:#385b73;color:#d4e9ff;background:#162a3a}body[data-theme='light'] .period-filter button.selected{color:#0a2b4b;background:#d7e9ff}
 @media(max-width:760px){.period-filter{gap:5px;margin:-8px 0 19px}.period-filter button{min-height:28px;padding:0 8px;font-size:8px}}
+
+/* Light theme needs a deliberate high contrast top bar and headings. */
+body[data-theme='light'] .topbar {
+  color: #f5f8fc;
+  background: #111922;
+  border-bottom-color: #263440;
+}
+body[data-theme='light'] .topbar .breadcrumb { color: #c1ccd5; }
+body[data-theme='light'] .topbar .breadcrumb-root { color: #8bcaff; }
+body[data-theme='light'] .topbar .breadcrumb-back,
+body[data-theme='light'] .topbar .lang-switch { color: #e4ebf1; background: #1b2731; border-color: #354653; }
+body[data-theme='light'] .topbar .icon-button { color: #d3dde5; }
+body[data-theme='light'] .page-heading h1 { color: var(--text); text-shadow: none; }
+body[data-theme='light'] .page-heading .eyebrow { color: #38536a; }
+body[data-theme='light'] .record-topline,
+body[data-theme='light'] .record-description,
+body[data-theme='light'] .severity-pill,
+body[data-theme='light'] .severity-setting,
+body[data-theme='light'] .form-field,
+body[data-theme='light'] .nvd-notice,
+body[data-theme='light'] .settings-footnote { color: var(--muted); }
+
+/* The compact desktop scale was too small in Android WebView/mobile browsers. */
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .breadcrumb { font-size: 13px; }
+  .breadcrumb-back { font-size: 12px; min-height: 34px; }
+  .page-heading p { font-size: 14px; }
+  .meta-label { font-size: 11px; }
+  .dataset-meta strong { font-size: 12px; }
+  .search-field input { font-size: 14px; }
+  .filter-button, .severity-pill, .list-sort { font-size: 12px; }
+  .results-heading h2 { font-size: 15px; }
+  .updated-at { font-size: 11px; }
+  .record-topline { font-size: 11px; }
+  .record-id { font-size: 11px; }
+  .record-title-line h3 { font-size: 15px; line-height: 1.7; }
+  .severity-tag { font-size: 11px; }
+  .record-description { font-size: 13px; line-height: 1.8; }
+  .data-chip, .patch-chip { font-size: 11px; }
+  .mobile-nav button { font-size: 11px; }
+  .settings-card-title h2 { font-size: 14px; }
+  .settings-card-title p, .severity-setting { font-size: 13px; line-height: 1.6; }
+  .segmented-control button { font-size: 13px; min-height: 40px; }
+  .database-info span, .source-link-row a { font-size: 12px; }
+  .text-button, .primary-button { font-size: 13px; min-height: 42px; }
+  .modal-intro, .form-field, .form-field input:not([type='range']) { font-size: 13px; }
+  .detail-description { font-size: 15px; line-height: 1.85; }
+  .release-kicker, .release-meta, .release-date, .checksum-link, .download-source-note p { font-size: 12px; }
+  .release-notes p { font-size: 13px; }
+  .footer-kicker, .footer-creator small, .footer-star, .footer-github, .footer-contact { font-size: 11px; }
+  .period-filter, .period-filter button { font-size: 12px; }
+  .period-filter button { min-height: 36px; }
+}
