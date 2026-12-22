@@ -35,7 +35,7 @@ type Envelope = {
   data?: unknown;
 };
 type Snapshot = { schema_version?: unknown; dataset_version?: unknown; generated_at?: unknown; records?: unknown };
-export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean; cachedAt?: number };
+export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean; cachedAt?: number; skippedRecords?: number };
 
 const DATABASE_REPO_URL = 'https://github.com/ErfanNahidi/SIFT-Database';
 const SNAPSHOT_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/latest.json';
@@ -62,28 +62,58 @@ function text(value: unknown, fallback = ''): string {
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
+const datasetSeverities = ['critical', 'high', 'medium', 'low', 'none', 'unknown'] as const;
+function normalizeTimestamp(value: string): string {
+  if (!value) return '';
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  const candidate = hasZone ? value : /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : `${value}Z`;
+  const date = new Date(candidate);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
+function normalizePatchInfo(value: unknown): PatchInfo | null {
+  if (!isObject(value)) return null;
+  const patch = value as PatchInfo & Record<string, unknown>;
+  return {
+    ...patch,
+    status: typeof patch.status === 'string' ? patch.status : undefined,
+    source: typeof patch.source === 'string' ? patch.source : undefined,
+    source_url: typeof patch.source_url === 'string' ? patch.source_url : undefined,
+    fixed_versions: Array.isArray(patch.fixed_versions) ? patch.fixed_versions.filter(isObject) : [],
+    packages: Array.isArray(patch.packages) ? patch.packages.filter(isObject) : [],
+  } as PatchInfo;
+}
+function isStoredDataset(value: unknown): value is LoadedDataset {
+  if (!isObject(value)) return false;
+  if (!Array.isArray(value.records) || value.records.length === 0) return false;
+  if (typeof value.version !== 'number' || typeof value.generatedAt !== 'string') return false;
+  return value.records.every((record) => isObject(record)
+    && typeof record.id === 'string'
+    && typeof record.severity === 'string'
+    && Array.isArray(record.products)
+    && Array.isArray(record.references));
+}
 function normalizeRecord(envelope: Envelope): SiftRecord | null {
-  if (!isObject(envelope.data) || typeof envelope.record_id !== 'string') return null;
+  if (!isObject(envelope.data) || typeof envelope.record_id !== 'string' || envelope.record_id.length === 0) return null;
   const data = envelope.data;
   const rawScore = data.cvss;
   const rawSeverity = text(data.severity, 'unknown').toLowerCase();
-  const severity = ['critical', 'high', 'medium', 'low', 'unknown'].includes(rawSeverity) ? rawSeverity : 'unknown';
-  const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
+  const severity = (datasetSeverities as readonly string[]).includes(rawSeverity) ? rawSeverity : 'unknown';
+  const score = typeof rawScore === 'number' && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 10 ? rawScore : null;
   return {
     id: envelope.record_id,
     type: text(envelope.record_type, 'vulnerability'),
-    title: text(data.title, envelope.record_id),
+    title: text(data.title) || envelope.record_id,
     description: text(data.description),
-    publishedAt: text(envelope.published_at),
-    updatedAt: text(envelope.updated_at),
+    publishedAt: normalizeTimestamp(text(envelope.published_at)),
+    updatedAt: normalizeTimestamp(text(envelope.updated_at)),
     sourceIds: strings(envelope.source_ids),
     severity,
-    status: text(data.status, 'unknown'),
+    status: text(data.status) || 'unknown',
     cvss: score,
     products: strings(data.affected_products),
     references: strings(data.references).filter((url) => /^https:\/\//i.test(url)),
     affectedVersions: Array.isArray(data.affected_versions) ? data.affected_versions.filter(isObject) : [],
-    patchInfo: isObject(data.patch_info) ? data.patch_info as PatchInfo : null,
+    patchInfo: normalizePatchInfo(data.patch_info),
   };
 }
 function openDb(): Promise<IDBDatabase> {
@@ -102,14 +132,14 @@ async function readCache(): Promise<LoadedDataset | undefined> {
   if (!('indexedDB' in window)) return;
   try {
     const db = await openDb();
-    const value = await new Promise<LoadedDataset | undefined>((resolve, reject) => {
+    const value = await new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction(STORE, 'readonly');
       const req = tx.objectStore(STORE).get(CACHE_KEY);
-      req.onsuccess = () => resolve(req.result as LoadedDataset | undefined);
+      req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
     db.close();
-    return value;
+    return isStoredDataset(value) ? value : undefined;
   } catch { return; }
 }
 async function writeCache(dataset: LoadedDataset): Promise<void> {
@@ -145,10 +175,11 @@ async function fetchFresh(force = false): Promise<LoadedDataset> {
   const snapshot = value as Snapshot;
   const records = rawRecords.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
     .filter((item): item is SiftRecord => item !== null);
-  if (!records.length || records.length !== rawRecords.length) throw new Error('SIFT snapshot records could not be parsed');
+  if (records.length === 0) throw new Error('SIFT snapshot records could not be parsed');
+  const skippedRecords = rawRecords.length - records.length;
   const version = Number(snapshot.dataset_version ?? 0) || 0;
-  const generatedAt = text(snapshot.generated_at);
-  const dataset = { records, version, generatedAt, stale: false, cachedAt: Date.now() };
+  const generatedAt = normalizeTimestamp(text(snapshot.generated_at));
+  const dataset = { records, version, generatedAt, stale: false, cachedAt: Date.now(), skippedRecords };
   memory = dataset;
   void writeCache(dataset);
   return dataset;
@@ -176,30 +207,45 @@ export function loadDataset(force = false): Promise<LoadedDataset> {
   return inFlight;
 }
 export function databaseBaseUrl(): string { return DATABASE_REPO_URL; }
-export async function loadPersianTranslations(): Promise<Map<string, { title?: string; description?: string }>> {
+type TranslationEntry = { title?: string; description?: string };
+type TranslationCache = { entries: Array<[string, TranslationEntry]>; cachedAt: number };
+function isTranslationEntry(value: unknown): value is TranslationEntry {
+  return isObject(value)
+    && (value.title === undefined || typeof value.title === 'string')
+    && (value.description === undefined || typeof value.description === 'string');
+}
+function isTranslationCache(value: unknown): value is TranslationCache {
+  return isObject(value)
+    && Array.isArray(value.entries)
+    && typeof value.cachedAt === 'number'
+    && value.entries.every((entry) => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === 'string' && isTranslationEntry(entry[1]));
+}
+async function readTranslationCache(): Promise<TranslationCache | undefined> {
+  if (!('indexedDB' in window)) return;
+  try {
+    const db = await openDb();
+    const value = await new Promise<unknown>((resolve, reject) => {
+      const tx = db.transaction('translations', 'readonly');
+      const req = tx.objectStore('translations').get(TRANSLATION_CACHE_KEY);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return isTranslationCache(value) ? value : undefined;
+  } catch { return; }
+}
+export async function loadPersianTranslations(): Promise<Map<string, TranslationEntry>> {
   if (translationMemory && Date.now() - translationMemoryAt < CACHE_TTL_MS) return translationMemory;
   if (translationInFlight) return translationInFlight;
   translationInFlight = (async () => {
+    const cached = await readTranslationCache();
+    if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+      translationMemory = new Map(cached.entries);
+      translationMemoryAt = cached.cachedAt;
+      return translationMemory;
+    }
     try {
-      if ('indexedDB' in window) {
-        const db = await openDb();
-        const cached = await new Promise<{ entries?: Array<[string, { title?: string; description?: string }]>; cachedAt?: number } | undefined>((resolve, reject) => {
-          const tx = db.transaction('translations', 'readonly');
-          const req = tx.objectStore('translations').get(TRANSLATION_CACHE_KEY);
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => reject(req.error);
-        });
-        db.close();
-        if (cached?.entries && cached.cachedAt && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
-          translationMemory = new Map(cached.entries);
-          translationMemoryAt = cached.cachedAt;
-          return translationMemory;
-        }
-      }
-    } catch { /* Continue with the HTTP cache. */ }
-
-    try {
-      const translated = new Map<string, { title?: string; description?: string }>();
+      const translated = new Map<string, TranslationEntry>();
       const value: unknown = await fetchGithubFile(PERSIAN_TRANSLATIONS_URL, PERSIAN_TRANSLATIONS_API_URL);
       if (!isObject(value) || !Array.isArray(value.translations)) throw new Error('Invalid SIFT translation snapshot');
       for (const item of value.translations) {
@@ -226,6 +272,11 @@ export async function loadPersianTranslations(): Promise<Map<string, { title?: s
       }
       return translated;
     } catch {
+      if (cached) {
+        translationMemory = new Map(cached.entries);
+        translationMemoryAt = cached.cachedAt;
+        return translationMemory;
+      }
       return new Map();
     }
   })().finally(() => { translationInFlight = undefined; });

@@ -26,7 +26,7 @@ The dataset is untrusted input. Record descriptions are rendered as text, and ex
 
 ## GitHub Pages
 
-The included workflow builds and deploys `main` to Pages on push and through manual dispatch. The repository Pages setting must use **GitHub Actions** as the deployment source. The Vite base path is derived from the repository name in Actions.
+The included workflow builds and deploys `main` to Pages on push and through manual dispatch. The repository Pages setting must use **GitHub Actions** as the deployment source. The site is served from the custom domain root (see `public/CNAME`); for a GitHub Pages project URL, set `SIFT_BASE_PATH` to `/<repo>/` during the build because the app and service worker are base-relative.
 
 ## Product scope
 

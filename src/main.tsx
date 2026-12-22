@@ -25,6 +25,16 @@ function normalize(value: string) {
 function readArray(key: string): string[] {
   try { const data = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(data) ? data.filter((x) => typeof x === 'string') : []; } catch { return []; }
 }
+function readVisibleSeverities(): string[] {
+  try {
+    const raw = localStorage.getItem('sift-visible-severity');
+    if (raw === null) return [...severities];
+    const value = JSON.parse(raw);
+    if (!Array.isArray(value)) return [...severities];
+    const valid = value.filter((item): item is string => typeof item === 'string' && (severities as readonly string[]).includes(item));
+    return value.length === 0 || valid.length > 0 ? valid : [...severities];
+  } catch { return [...severities]; }
+}
 function appLocale(language: Language) { return language === 'fa' ? 'fa-IR' : 'en-US'; }
 function formatDate(value: string, language: Language) {
   const date = new Date(value);
@@ -82,6 +92,35 @@ async function waitForServiceWorkerRelease(releaseId: string): Promise<boolean> 
   return false;
 }
 
+function useDialogA11y(ref: React.RefObject<HTMLElement>, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialog.focus();
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter((element) => element.getClientRects().length > 0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (items.length === 0) { event.preventDefault(); dialog.focus(); return; }
+      if (!dialog.contains(document.activeElement)) { event.preventDefault(); items[0].focus(); return; }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    dialog.addEventListener('keydown', onKeyDown);
+    return () => {
+      dialog.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus?.();
+    };
+  }, [ref]);
+}
+
 function App() {
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('sift-language') === 'en' ? 'en' : 'fa');
   const [theme, setTheme] = useState<ThemeChoice>(() => (localStorage.getItem('sift-theme') as ThemeChoice) || 'system');
@@ -99,13 +138,12 @@ function App() {
   const [presets, setPresets] = useState<FilterPreset[]>(() => { try { const value = JSON.parse(localStorage.getItem('sift-filter-presets') || '[]'); return Array.isArray(value) ? value.filter((item) => item && typeof item.name === 'string' && item.filters) : []; } catch { return []; } });
   const [showFilters, setShowFilters] = useState(false);
   const [draftFilters, setDraftFilters] = useState<Filters>(emptyFilters);
-  const [visible, setVisible] = useState<string[]>(() => {
-    const saved = readArray('sift-visible-severity'); return saved.length ? saved : [...severities];
-  });
+  const [visible, setVisible] = useState<string[]>(readVisibleSeverities);
   const [bookmarks, setBookmarks] = useState<string[]>(() => readArray('sift-bookmarks'));
   const [read, setRead] = useState<string[]>(() => readArray('sift-read'));
   const [selected, setSelected] = useState<SiftRecord | null>(null);
   const [translationMap, setTranslationMap] = useState<Map<string, { title?: string; description?: string }>>(() => new Map());
+  const [translationState, setTranslationState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [visibleCount, setVisibleCount] = useState(30);
   const pullStartY = useRef<number | null>(null);
   const t = copy[language];
@@ -120,9 +158,10 @@ function App() {
   useEffect(() => { void refresh(); }, []);
   useEffect(() => {
     let active = true;
-    if (language !== 'fa') { setTranslationMap(new Map()); return () => { active = false; }; }
+    if (language !== 'fa') { setTranslationMap(new Map()); setTranslationState('loading'); return () => { active = false; }; }
     setTranslationMap(new Map());
-    void loadPersianTranslations().then((map) => { if (active) setTranslationMap(map); }).catch(() => { if (active) setTranslationMap(new Map()); });
+    setTranslationState('loading');
+    void loadPersianTranslations().then((map) => { if (active) { setTranslationMap(map); setTranslationState(map.size > 0 ? 'ready' : 'unavailable'); } }).catch(() => { if (active) setTranslationState('unavailable'); });
     return () => { active = false; };
   }, [language]);
   useEffect(() => {
@@ -139,10 +178,10 @@ function App() {
     let active = true;
     void (async () => {
       if (!('serviceWorker' in navigator)) return;
-      await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+      await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: `${import.meta.env.BASE_URL}`, updateViaCache: 'none' });
       await navigator.serviceWorker.ready;
       if (!isNativeShell()) return;
-      const response = await fetch('/sift-release.json', { cache: 'no-store' });
+      const response = await fetch(`${import.meta.env.BASE_URL}sift-release.json`, { cache: 'no-store' });
       if (!response.ok) throw new Error('Release metadata unavailable');
       const release = await response.json() as { release_id?: unknown };
       if (typeof release.release_id !== 'string' || !await waitForServiceWorkerRelease(release.release_id)) return;
@@ -244,12 +283,14 @@ function App() {
       </header>
       {loading && dataset && <div className="refreshing-banner"><LoaderCircle className="spin" size={15} />{t.loading}</div>}
 
-      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} onRefresh={() => void refresh(true)} /> : destination === 'updates' ? <UpdateView t={t} language={language} /> : <>
+      {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} error={error} onRefresh={() => void refresh(true)} /> : destination === 'updates' ? <UpdateView t={t} language={language} /> : <>
         <section className="page-heading">
           <div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Shield size={14} /></span>{t.tagline}</div><h1>{contentTitle}</h1><p>{destination === 'feed' ? t.feedIntro : t.saved}</p></div>
           <div className="heading-meta"><div className="dataset-meta"><span className="meta-label">{t.database}</span><strong>#{dataset?.version ?? '—'}</strong></div><div className="meta-separator" /><div className="dataset-meta"><span className="meta-label">{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div></div>
         </section>
+        {language === 'fa' && translationState === 'unavailable' && dataset && <div className="translations-notice"><Info size={16} />{t.translationsUnavailable}</div>}
         <div className="content-wrap">
+          {error && dataset && <div className="refresh-error-banner"><Info size={16} />{t.refreshError}<button onClick={() => void refresh(true)}>{t.retry}</button></div>}
           <section className="search-panel">
             <div className="search-field"><Search size={20} /><input value={queryInput} onChange={(event) => setQueryInput(event.target.value)} placeholder={t.search} aria-label={t.search} /><kbd>⌘ K</kbd>{queryInput && <button className="clear-query" onClick={() => setQueryInput('')} aria-label={t.close}><X size={15} /></button>}</div>
             <button className={`filter-button ${hasFilters(filters) ? 'has-filter' : ''}`} onClick={() => { setDraftFilters(filters); setShowFilters(true); }}><SlidersHorizontal size={17} /><span>{t.filters}</span>{hasFilters(filters) && <b>{activeFilterCount(filters)}</b>}</button>
@@ -268,7 +309,7 @@ function App() {
           {error && !dataset ? <div className="state-panel error-panel"><div className="state-icon error"><Database /></div><h2>{t.failed}</h2><p>{t.dataError}</p><button className="primary-button" onClick={() => void refresh(true)}><ArrowUpRight size={16} />{t.retry}</button></div> : loading && !dataset ? <div className="state-panel"><LoaderCircle className="spin" size={28} /><p>{t.loading}</p></div> : <>
             {dataset?.stale && <div className="stale-banner"><Info size={16} />{t.stale}<button onClick={() => void refresh(true)}>{t.retry}</button></div>}
             <div className="results-heading"><div><h2>{destination === 'feed' ? t.cve : title}</h2><span className="result-count">{new Intl.NumberFormat(appLocale(language)).format(records.length)} {t.results}</span></div><span className="updated-at"><span className="status-dot" />{dataset?.generatedAt ? `${t.generated} ${formatDate(dataset.generatedAt, language)}` : ''}</span></div>
-            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity || publishedPeriod !== 'today') && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); setPublishedPeriod('today'); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
+            {records.length === 0 ? <div className="empty-panel"><div className="empty-symbol"><Search size={22} /></div><h3>{destination === 'watchlist' ? t.emptyWatch : t.noResults}</h3><p>{t.noResultsHint}</p>{(queryInput || hasFilters(filters) || severity || publishedPeriod !== 'today' || visible.length === 0) && <button className="text-button" onClick={() => { setQueryInput(''); setSeverity(''); setFilters(emptyFilters); setPublishedPeriod('today'); setVisible([...severities]); }}>{t.clear}</button>}</div> : <div className="record-list">{records.slice(0, visibleCount).map((record) => <RecordCard key={record.id} record={record} language={language} t={t} read={read.includes(record.id)} bookmarked={bookmarks.includes(record.id)} translation={translationMap.get(record.id)} onOpen={() => openRecord(record)} onBookmark={() => toggleBookmark(record.id)} />)}</div>}
             {records.length > visibleCount && <button className="load-more" onClick={() => setVisibleCount((count) => count + 30)}>{t.showMore}<ChevronDown size={16} /></button>}
           </>}
         </div>
@@ -299,25 +340,28 @@ function RecordCard({ record, language, t, read, bookmarked, translation, onOpen
   const description = language === 'fa' ? translation?.description || record.description : record.description;
   return <article className={`record-card ${read ? 'is-read' : ''}`}>
     <button className="record-main" onClick={onOpen}>
-      <div className="record-topline"><span className="record-id">{record.id}</span><span className="record-dot">·</span><span className="record-time"><CalendarDays size={13} />{formatDate(record.publishedAt, language)}</span><span className="record-relative">{relativeDate(record.updatedAt, language)}</span>{!read && <span className="unread-dot" aria-label={t.unread} />}</div>
-      <div className="record-title-line"><h3>{title}</h3><SeverityTag severity={record.severity} t={t} /></div>
-      <p className="record-description">{description || t.noDescription}</p>
-      <div className="record-footer"><div className="record-chips">{record.cvss !== null && <span className="data-chip"><Activity size={13} />CVSS <strong>{record.cvss.toFixed(1)}</strong></span>}{record.products.slice(0, 2).map((product) => <span className="data-chip product-chip" key={product}>{product}</span>)}{record.patchInfo?.fixed_versions?.[0] && <span className="patch-chip"><Check size={12} />{t.fixed}</span>}</div><span className="record-open"><ArrowUpRight size={15} /></span></div>
+      <span className="record-topline"><span className="record-id">{record.id}</span><span className="record-dot">·</span><span className="record-time"><CalendarDays size={13} />{formatDate(record.publishedAt, language)}</span><span className="record-relative">{relativeDate(record.updatedAt, language)}</span>{!read && <span className="unread-dot" aria-label={t.unread} />}</span>
+      <span className="record-title-line"><span className="record-title" role="heading" aria-level={3}>{title}</span><SeverityTag severity={record.severity} t={t} /></span>
+      <span className="record-description">{description || t.noDescription}</span>
+      <span className="record-footer"><span className="record-chips">{record.cvss !== null && <span className="data-chip"><Activity size={13} />CVSS <strong>{record.cvss.toFixed(1)}</strong></span>}{record.products.slice(0, 2).map((product) => <span className="data-chip product-chip" key={product}>{product}</span>)}{record.patchInfo?.fixed_versions?.[0] && <span className="patch-chip"><Check size={12} />{t.fixed}</span>}</span><span className="record-open"><ArrowUpRight size={15} /></span></span>
     </button>
     <button className={`bookmark-button ${bookmarked ? 'bookmarked' : ''}`} aria-label={bookmarked ? t.saved : t.save} title={bookmarked ? t.saved : t.save} onClick={onBookmark}>{bookmarked ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>
   </article>;
 }
 function FilterDialog({ draft, setDraft, presets, onApply, onClear, onClose, onChoosePreset, onSavePreset, onDeletePreset, t, language }: { draft: Filters; setDraft: (value: Filters) => void; presets: FilterPreset[]; onApply: () => void; onClear: () => void; onClose: () => void; onChoosePreset: (preset: FilterPreset) => void; onSavePreset: (name: string) => void; onDeletePreset: (name: string) => void; t: Record<string, string>; language: Language }) {
   const [presetName, setPresetName] = useState('');
+  const dialogRef = useRef<HTMLElement>(null);
+  useDialogA11y(dialogRef, onClose);
   const field = (key: keyof Filters, label: string, placeholder = '') => <label className="form-field"><span>{label}</span><input value={draft[key]} placeholder={placeholder} onChange={(event) => setDraft({ ...draft, [key]: key === 'minimumCvss' ? Math.min(10, Math.max(0, Number(event.target.value) || 0)) : digits(event.target.value) })} /></label>;
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="filter-modal" role="dialog" aria-modal="true" aria-labelledby="filter-title"><div className="modal-heading"><div><span className="modal-kicker"><ListFilter size={14} />SIFT / FILTERS</span><h2 id="filter-title">{t.filters}</h2></div><button className="icon-button" onClick={onClose} aria-label={t.close}><X size={19} /></button></div><p className="modal-intro">{language === 'fa' ? 'برای دقیق‌تر کردن فهرست، چند شرط را با هم ترکیب کنید.' : 'Combine criteria to narrow down the intelligence feed.'}</p><div className="filter-form">{field('sourceId', language === 'fa' ? 'منبع' : 'Source', 'nvd')}<label className="form-field"><span>{t.minCvss}<b>{draft.minimumCvss.toFixed(1)}</b></span><input type="range" min="0" max="10" step="0.5" value={draft.minimumCvss} onChange={(event) => setDraft({ ...draft, minimumCvss: Number(event.target.value) })} /></label>{field('product', t.product, t.productPlaceholder)}<div className="date-fields">{field('year', t.year, '2026')}{field('month', t.month, '01')}{field('day', t.day, '01')}</div>{field('after', t.fromDate, 'YYYY-MM-DD')}</div>{presets.length > 0 && <div className="preset-list">{presets.map((preset) => <div className="preset-item" key={preset.name}><button onClick={() => onChoosePreset(preset)}>{preset.name}</button><button aria-label={t.close} onClick={() => onDeletePreset(preset.name)}><X size={13} /></button></div>)}</div>}<div className="preset-save"><input value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder={language === 'fa' ? 'نام گروه فیلتر' : 'Filter group name'} /><button disabled={!presetName.trim()} onClick={() => { onSavePreset(presetName); setPresetName(''); }}>{language === 'fa' ? 'ذخیره گروه' : 'Save group'}</button></div><div className="modal-actions"><button className="text-button" onClick={onClear}>{t.clear}</button><button className="primary-button" onClick={onApply}>{t.apply}<ArrowLeft size={16} /></button></div></section></div>;
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="filter-modal" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="filter-title"><div className="modal-heading"><div><span className="modal-kicker"><ListFilter size={14} />SIFT / FILTERS</span><h2 id="filter-title">{t.filters}</h2></div><button className="icon-button" onClick={onClose} aria-label={t.close}><X size={19} /></button></div><p className="modal-intro">{language === 'fa' ? 'برای دقیق‌تر کردن فهرست، چند شرط را با هم ترکیب کنید.' : 'Combine criteria to narrow down the intelligence feed.'}</p><div className="filter-form">{field('sourceId', language === 'fa' ? 'منبع' : 'Source', 'nvd')}<label className="form-field"><span>{t.minCvss}<b>{draft.minimumCvss.toFixed(1)}</b></span><input type="range" min="0" max="10" step="0.5" value={draft.minimumCvss} onChange={(event) => setDraft({ ...draft, minimumCvss: Number(event.target.value) })} /></label>{field('product', t.product, t.productPlaceholder)}<div className="date-fields">{field('year', t.year, '2026')}{field('month', t.month, '01')}{field('day', t.day, '01')}</div>{field('after', t.fromDate, 'YYYY-MM-DD')}</div>{presets.length > 0 && <div className="preset-list">{presets.map((preset) => <div className="preset-item" key={preset.name}><button onClick={() => onChoosePreset(preset)}>{preset.name}</button><button aria-label={t.close} onClick={() => onDeletePreset(preset.name)}><X size={13} /></button></div>)}</div>}<div className="preset-save"><input value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder={language === 'fa' ? 'نام گروه فیلتر' : 'Filter group name'} /><button disabled={!presetName.trim()} onClick={() => { onSavePreset(presetName); setPresetName(''); }}>{language === 'fa' ? 'ذخیره گروه' : 'Save group'}</button></div><div className="modal-actions"><button className="text-button" onClick={onClear}>{t.clear}</button><button className="primary-button" onClick={onApply}>{t.apply}<ArrowLeft size={16} /></button></div></section></div>;
 }
 function RecordDialog({ record, language, t, read, bookmarked, translation, onClose, onBookmark, onRead }: { record: SiftRecord; language: Language; t: Record<string, string>; read: boolean; bookmarked: boolean; translation?: { title?: string; description?: string }; onClose: () => void; onBookmark: () => void; onRead: () => void }) {
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [onClose]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useDialogA11y(dialogRef, onClose);
   const title = language === 'fa' ? translation?.title || record.title : record.title;
   const description = language === 'fa' ? translation?.description || record.description : record.description;
   const versions = record.affectedVersions.filter((item) => item.vulnerable !== false);
-  return <div className="modal-backdrop detail-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><article className="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title"><header className="detail-top"><button className="back-button" onClick={onClose}><ArrowRight size={16} />{t.back}</button><div className="detail-actions"><button className={`icon-button ${bookmarked ? 'bookmarked' : ''}`} onClick={onBookmark} aria-label={bookmarked ? t.saved : t.save}>{bookmarked ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button><button className="icon-button" onClick={onClose} aria-label={t.close}><X size={19} /></button></div></header><div className="detail-content"><div className="detail-overline"><SeverityTag severity={record.severity} t={t} /><span className="record-id">{record.id}</span><span className={`status-pill status-${record.status}`}>{record.status.replaceAll('_', ' ')}</span></div><h1 id="detail-title">{title}</h1><p className="detail-description">{description || t.noDescription}</p><div className="detail-stats"><div><span>{t.published}</span><strong>{formatDate(record.publishedAt, language)}</strong></div><div><span>{t.updated}</span><strong>{formatDate(record.updatedAt, language)}</strong></div><div><span>{t.source}</span><strong>{record.sourceIds.join(', ') || '—'}</strong></div>{record.cvss !== null && <div><span>{t.cvss}</span><strong className="cvss-value">{record.cvss.toFixed(1)} <small>/ 10</small></strong></div>}</div><section className="detail-section"><h2>{t.products}</h2>{record.products.length ? <div className="detail-tags">{record.products.map((product) => <span key={product}>{product}</span>)}</div> : <p className="detail-muted">—</p>}</section><section className="detail-section"><h2>{t.patch}</h2>{record.patchInfo && (record.patchInfo.status || record.patchInfo.fixed_versions?.length) && <div className="patch-detail"><div className="patch-status-icon"><Check size={17} /></div><div><strong>{record.patchInfo.status?.replaceAll('_', ' ') || t.noPatch}</strong>{record.patchInfo.fixed_versions?.slice(0, 10).map((item, index) => <div className="version-line" key={index}>{formatPatchVersion(item)}{item.range_type === 'GIT' ? ` · ${t.fixCommit}` : ''}</div>)}{record.patchInfo.source_url && <a className="safe-link" href={safeUrl(record.patchInfo.source_url)} target="_blank" rel="noreferrer">{record.patchInfo.source || 'Patch source'}<ExternalLink size={13} /></a>}</div></div>}{versions.length > 0 && <div className="patch-detail"><Info size={18} /><div><strong>{t.versions}</strong>{versions.slice(0, 8).map((item, index) => <div className="version-line" key={index}>{formatVersion(item)}</div>)}</div></div>}{!record.patchInfo?.status && !record.patchInfo?.fixed_versions?.length && versions.length === 0 && <p className="detail-muted">{t.noPatch}</p>}</section>{record.references.length > 0 && <section className="detail-section"><h2>{t.references}<span className="section-count">{record.references.length}</span></h2><div className="reference-list">{record.references.slice(0, 12).map((url) => <a key={url} href={safeUrl(url)} target="_blank" rel="noreferrer"><span>{url.replace(/^https:\/\//, '')}</span><ArrowUpRight size={15} /></a>)}</div></section>}{record.sourceIds.includes('nvd') && <div className="nvd-notice"><Info size={15} />{t.nvdNotice}</div>}<div className="detail-bottom"><button className={`primary-button ${bookmarked ? 'saved-button' : ''}`} onClick={onBookmark}>{bookmarked ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}{bookmarked ? t.saved : t.save}</button><button className="text-button" onClick={onRead}>{read ? t.markUnread : t.markRead}</button></div></div></article></div>;
+  return <div className="modal-backdrop detail-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><article className="detail-modal" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="detail-title"><header className="detail-top"><button className="back-button" onClick={onClose}><ArrowRight size={16} />{t.back}</button><div className="detail-actions"><button className={`icon-button ${bookmarked ? 'bookmarked' : ''}`} onClick={onBookmark} aria-label={bookmarked ? t.saved : t.save}>{bookmarked ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button><button className="icon-button" onClick={onClose} aria-label={t.close}><X size={19} /></button></div></header><div className="detail-content"><div className="detail-overline"><SeverityTag severity={record.severity} t={t} /><span className="record-id">{record.id}</span><span className={`status-pill status-${record.status}`}>{record.status.replaceAll('_', ' ')}</span></div><h1 id="detail-title">{title}</h1><p className="detail-description">{description || t.noDescription}</p><div className="detail-stats"><div><span>{t.published}</span><strong>{formatDate(record.publishedAt, language)}</strong></div><div><span>{t.updated}</span><strong>{formatDate(record.updatedAt, language)}</strong></div><div><span>{t.source}</span><strong>{record.sourceIds.join(', ') || '—'}</strong></div>{record.cvss !== null && <div><span>{t.cvss}</span><strong className="cvss-value">{record.cvss.toFixed(1)} <small>/ 10</small></strong></div>}</div><section className="detail-section"><h2>{t.products}</h2>{record.products.length ? <div className="detail-tags">{record.products.map((product) => <span key={product}>{product}</span>)}</div> : <p className="detail-muted">—</p>}</section><section className="detail-section"><h2>{t.patch}</h2>{record.patchInfo && (record.patchInfo.status || record.patchInfo.fixed_versions?.length) && <div className="patch-detail"><div className="patch-status-icon"><Check size={17} /></div><div><strong>{record.patchInfo.status?.replaceAll('_', ' ') || t.noPatch}</strong>{record.patchInfo.fixed_versions?.slice(0, 10).map((item, index) => <div className="version-line" key={index}>{formatPatchVersion(item)}{item.range_type === 'GIT' ? ` · ${t.fixCommit}` : ''}</div>)}{record.patchInfo.source_url && <a className="safe-link" href={safeUrl(record.patchInfo.source_url)} target="_blank" rel="noreferrer">{record.patchInfo.source || 'Patch source'}<ExternalLink size={13} /></a>}</div></div>}{versions.length > 0 && <div className="patch-detail"><Info size={18} /><div><strong>{t.versions}</strong>{versions.slice(0, 8).map((item, index) => <div className="version-line" key={index}>{formatVersion(item)}</div>)}</div></div>}{!record.patchInfo?.status && !record.patchInfo?.fixed_versions?.length && versions.length === 0 && <p className="detail-muted">{t.noPatch}</p>}</section>{record.references.length > 0 && <section className="detail-section"><h2>{t.references}<span className="section-count">{record.references.length}</span></h2><div className="reference-list">{record.references.slice(0, 12).map((url) => <a key={url} href={safeUrl(url)} target="_blank" rel="noreferrer"><span>{url.replace(/^https:\/\//, '')}</span><ArrowUpRight size={15} /></a>)}</div></section>}{record.sourceIds.includes('nvd') && <div className="nvd-notice"><Info size={15} />{t.nvdNotice}</div>}<div className="detail-bottom"><button className={`primary-button ${bookmarked ? 'saved-button' : ''}`} onClick={onBookmark}>{bookmarked ? <BookmarkCheck size={17} /> : <Bookmark size={17} />}{bookmarked ? t.saved : t.save}</button><button className="text-button" onClick={onRead}>{read ? t.markUnread : t.markRead}</button></div></div></article></div>;
 }
 function safeUrl(value: string) { try { const url = new URL(value); return url.protocol === 'https:' ? url.href : '#'; } catch { return '#'; } }
 function formatVersion(item: Record<string, unknown>) {
@@ -333,7 +377,51 @@ function formatPatchVersion(item: Record<string, unknown>) {
   const name = [packageName, version].filter(Boolean).join(' ');
   return name || '—';
 }
-type AndroidRelease = { tag_name: string; name: string; html_url: string; body: string; published_at: string; apk: { name: string; size: number; url: string }; checksum: { name: string; url: string } | undefined };
+type AndroidRelease = { tag_name: string; name: string; html_url: string; body: string; published_at: string; prerelease: boolean; apk: { name: string; size: number; url: string }; checksum: { name: string; url: string } | undefined };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function pickReleaseAssets(assets: unknown[]): { apk: { name: string; size: number; url: string }; checksum: { name: string; url: string } | undefined } | null {
+  const objects = assets.filter(isRecord);
+  const apks = objects.filter((asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk') && typeof asset.browser_download_url === 'string' && /^https:\/\/github\.com\/ErfanNahidi\/SIFT\/releases\/download\//i.test(asset.browser_download_url));
+  const apk = apks.find((asset) => typeof asset.name === 'string' && /universal/i.test(asset.name)) ?? apks[0];
+  if (!apk || typeof apk.name !== 'string' || typeof apk.browser_download_url !== 'string') return null;
+  const checksum = objects.find((asset) => typeof asset.name === 'string' && asset.name === `${apk.name}.sha256`)
+    ?? objects.find((asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk.sha256') && typeof asset.browser_download_url === 'string' && /^https:\/\/github\.com\/ErfanNahidi\/SIFT\/releases\/download\//i.test(asset.browser_download_url));
+  const checksumValue = checksum && typeof checksum.name === 'string' && typeof checksum.browser_download_url === 'string'
+    ? { name: checksum.name, url: checksum.browser_download_url } : undefined;
+  return { apk: { name: apk.name, size: Number(apk.size) || 0, url: apk.browser_download_url }, checksum: checksumValue };
+}
+let releasesCache: { at: number; items: AndroidRelease[] } | undefined;
+const RELEASES_TTL_MS = 10 * 60 * 1000;
+async function fetchReleases(force = false, signal?: AbortSignal): Promise<AndroidRelease[]> {
+  if (!force && releasesCache && Date.now() - releasesCache.at < RELEASES_TTL_MS) return releasesCache.items;
+  const response = await fetch('https://api.github.com/repos/ErfanNahidi/SIFT/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', signal });
+  if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+  const value: unknown = await response.json();
+  if (!Array.isArray(value)) throw new Error('Invalid release list');
+  const candidates = value.filter((item): item is Record<string, unknown> => isRecord(item) && item.draft !== true && Array.isArray(item.assets))
+    .map((item) => {
+      const assets = item.assets;
+      if (!Array.isArray(assets)) return null;
+      const picked = pickReleaseAssets(assets);
+      if (!picked) return null;
+      return {
+        tag_name: typeof item.tag_name === 'string' ? item.tag_name : '',
+        name: typeof item.name === 'string' && item.name ? item.name : typeof item.tag_name === 'string' ? item.tag_name : 'SIFT',
+        html_url: typeof item.html_url === 'string' ? item.html_url : 'https://github.com/ErfanNahidi/SIFT/releases',
+        body: typeof item.body === 'string' ? item.body : '',
+        published_at: typeof item.published_at === 'string' ? item.published_at : typeof item.created_at === 'string' ? item.created_at : '',
+        prerelease: item.prerelease === true,
+        apk: picked.apk,
+        checksum: picked.checksum,
+      } satisfies AndroidRelease;
+    })
+    .filter((item): item is AndroidRelease => item !== null)
+    .sort((a, b) => Date.parse(b.published_at || '') - Date.parse(a.published_at || ''));
+  releasesCache = { at: Date.now(), items: candidates };
+  return candidates;
+}
 type ParsedVersion = { parts: number[]; prerelease: string[] | null };
 function parseVersion(value: string): ParsedVersion | null {
   const match = value.trim().replace(/^v/i, '').match(/^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
@@ -385,21 +473,10 @@ function UpdateView({ t, language }: { t: Record<string, string>; language: Lang
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 12000);
     setLoadingRelease(true); setReleaseError(false);
-    fetch('https://api.github.com/repos/ErfanNahidi/SIFT/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-cache', signal: controller.signal })
-      .then(async (response) => { if (!response.ok) throw new Error(`GitHub API ${response.status}`); return response.json() as Promise<unknown>; })
+    fetchReleases(attempt > 0, controller.signal)
       .then((value) => {
-        if (!Array.isArray(value)) throw new Error('Invalid release list');
-        const candidates = value.filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object' && !Array.isArray(item))
-          .filter((item) => item.draft !== true && Array.isArray(item.assets))
-          .map((item) => {
-            const assets = item.assets as unknown[];
-            const apk = assets.find((asset) => asset && typeof asset === 'object' && typeof (asset as Record<string, unknown>).name === 'string' && String((asset as Record<string, unknown>).name).toLowerCase().endsWith('.apk')) as Record<string, unknown> | undefined;
-            if (!apk || typeof apk.browser_download_url !== 'string' || !/^https:\/\/github\.com\/ErfanNahidi\/SIFT\/releases\/download\//i.test(apk.browser_download_url)) return null;
-            const checksum = assets.find((asset) => asset && typeof asset === 'object' && typeof (asset as Record<string, unknown>).name === 'string' && String((asset as Record<string, unknown>).name).toLowerCase().endsWith('.apk.sha256')) as Record<string, unknown> | undefined;
-            return { tag_name: String(item.tag_name || ''), name: String(item.name || item.tag_name || 'SIFT'), html_url: String(item.html_url || 'https://github.com/ErfanNahidi/SIFT/releases'), body: typeof item.body === 'string' ? item.body : '', published_at: String(item.published_at || item.created_at || ''), apk: { name: String(apk.name), size: Number(apk.size) || 0, url: apk.browser_download_url }, checksum: checksum && typeof checksum.browser_download_url === 'string' ? { name: String(checksum.name), url: checksum.browser_download_url } : undefined } satisfies AndroidRelease;
-          }).filter((item): item is AndroidRelease => item !== null)
-          .sort((a, b) => Date.parse(b.published_at || '') - Date.parse(a.published_at || ''));
-        setRelease(candidates[0] || null);
+        if (!active) return;
+        setRelease(value.find((item) => !item.prerelease) ?? value[0] ?? null);
       })
       .catch(() => { if (active) setReleaseError(true); })
       .finally(() => { window.clearTimeout(timer); if (active) setLoadingRelease(false); });
@@ -428,15 +505,15 @@ function UpdateView({ t, language }: { t: Record<string, string>; language: Lang
   const formattedSize = release ? `${(release.apk.size / (1024 * 1024)).toFixed(1)} MB` : '';
   return <section className="download-page"><div className="page-heading download-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><RefreshCw size={14} /></span>SIFT / ANDROID</div><h1>{t.checkUpdates}</h1><p>{t.checkUpdatesDescription}</p></div><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer"><ExternalLink size={15} />{t.allReleases}</a></div>
     <div className="download-content">{loadingRelease || (nativeShell && versionLoading) ? <div className="download-state"><LoaderCircle className="spin" size={27} /><p>{t.checkingUpdates}</p></div> : releaseError || (nativeShell && versionError) ? <div className="download-state"><div className="download-state-icon"><CircleHelp size={20} /></div><h2>{nativeShell && versionError ? t.appVersionError : t.releaseError}</h2><p>{nativeShell && versionError ? t.appVersionErrorHint : language === 'fa' ? 'اتصال به GitHub برقرار نشد.' : 'Could not connect to GitHub.'}</p><button className="primary-button" onClick={() => setAttempt((value) => value + 1)}><Activity size={15} />{t.tryAgain}</button></div> : release ? <>
-      <article className="release-card"><div className="release-banner"><div className="release-art">{releaseLogoFailed ? <span className="release-logo-fallback">S</span> : <img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" onError={() => setReleaseLogoFailed(true)} />}</div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons">{nativeShell && installedVersion && <span className="installed-version">{t.installedVersion}: {installedVersion}</span>}{updateAvailable ? <a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{nativeShell ? t.updateApk : t.downloadApk}<ArrowDown size={15} /></a> : nativeShell && versionComparison === null ? <p className="update-status update-status-error">{t.versionCompareError}</p> : <p className="update-status">{t.noUpdateAvailable}</p>}{updateAvailable && release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{updateAvailable && release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
+      <article className="release-card"><div className="release-banner"><div className="release-art">{releaseLogoFailed ? <span className="release-logo-fallback">S</span> : <img src={`${import.meta.env.BASE_URL}sift-logo.png`} alt="SIFT" onError={() => setReleaseLogoFailed(true)} />}</div><div className="release-summary"><span className="release-kicker"><span className="status-dot" />{t.latestVersion}{release.prerelease && <span className="release-prerelease">{t.prerelease}</span>}</span><h2>{release.name}</h2><div className="release-meta"><span className="release-version">{release.tag_name}</span><span>·</span><span>{t.androidApp}</span><span>·</span><span>{formattedSize}</span></div></div><span className="release-badge">ANDROID</span></div><div className="release-details"><div className="release-date"><CalendarDays size={15} /><span>{t.releaseDate}</span><strong>{formatDate(release.published_at, language)}</strong></div><div className="release-buttons">{nativeShell && installedVersion && <span className="installed-version">{t.installedVersion}: {installedVersion}</span>}{updateAvailable ? <a className="primary-button download-cta" href={release.apk.url} rel="noreferrer"><Download size={17} />{nativeShell ? t.updateApk : t.downloadApk}<ArrowDown size={15} /></a> : nativeShell && versionComparison === null ? <p className="update-status update-status-error">{t.versionCompareError}</p> : <p className="update-status">{t.noUpdateAvailable}</p>}{updateAvailable && release.checksum && <a className="checksum-link" href={release.checksum.url} target="_blank" rel="noreferrer"><Shield size={15} />{t.checksum}<ExternalLink size={13} /></a>}</div></div>{updateAvailable && release.body.trim() && <div className="release-notes"><h3>{t.releaseNotes}</h3><p>{release.body.trim()}</p></div>}</article>
       {updateAvailable && <div className="download-source-note"><Shield size={16} /><p>{language === 'fa' ? 'فایل از انتشار رسمی SIFT در GitHub دریافت می‌شود. برای بررسی یکپارچگی، فایل SHA-256 کنار APK در دسترس است.' : 'The APK comes from the official SIFT GitHub release. Its SHA-256 checksum is available beside the APK.'}</p></div>}
     </> : <div className="download-state"><div className="download-state-icon"><Download size={20} /></div><h2>{t.noRelease}</h2><a className="all-releases-link" href="https://github.com/ErfanNahidi/SIFT/releases" target="_blank" rel="noreferrer">{t.allReleases}<ArrowUpRight size={15} /></a></div>}</div>
   </section>;
 }
 
-function SettingsView({ language, theme, visible, t, setLanguage, setTheme, setVisible, dataset, onRefresh }: { language: Language; theme: ThemeChoice; visible: string[]; t: Record<string, string>; setLanguage: (value: Language) => void; setTheme: (value: ThemeChoice) => void; setVisible: (value: string[]) => void; dataset?: LoadedDataset; onRefresh: () => void }) {
+function SettingsView({ language, theme, visible, t, setLanguage, setTheme, setVisible, dataset, error, onRefresh }: { language: Language; theme: ThemeChoice; visible: string[]; t: Record<string, string>; setLanguage: (value: Language) => void; setTheme: (value: ThemeChoice) => void; setVisible: (value: string[]) => void; dataset?: LoadedDataset; error: boolean; onRefresh: () => void }) {
   const themes: [ThemeChoice, string, React.ElementType][] = [['system', t.system, Monitor], ['light', t.light, Sun], ['dark', t.dark, Moon]];
-  return <section className="settings-page"><div className="page-heading settings-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Settings size={14} /></span>SIFT / PREFERENCES</div><h1>{t.settingsTitle}</h1><p>{t.settingsText}</p></div></div><div className="settings-grid"><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Sun size={18} /></div><div><h2>{t.theme}</h2><p>{language === 'fa' ? 'ظاهر برنامه را مطابق سلیقه تنظیم کنید.' : 'Choose how SIFT looks on this device.'}</p></div></div><div className="segmented-control">{themes.map(([id, label, Icon]) => <button key={id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}><Icon size={16} />{label}</button>)}</div></div><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Globe2 size={18} /></div><div><h2>{t.language}</h2><p>{language === 'fa' ? 'رابط فارسی راست‌چین است.' : 'Persian and English interface.'}</p></div></div><div className="segmented-control language-control"><button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>فارسی <span>RTL</span></button><button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>English <span>LTR</span></button></div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Shield size={18} /></div><div><h2>{t.visibleSeverity}</h2><p>{language === 'fa' ? 'شدت‌هایی را که در فهرست نمایش داده می‌شوند انتخاب کنید.' : 'Choose which severity levels appear in the feed.'}</p></div></div><div className="severity-settings">{severities.map((level) => <label key={level} className="severity-setting"><span className={`severity-setting-dot sev-${level}`} /><span>{severityLabel(level, t)}</span><input type="checkbox" checked={visible.includes(level)} onChange={(event) => setVisible(event.target.checked ? [...visible, level] : visible.filter((item) => item !== level))} /><i className="toggle-track" /></label>)}</div></div>{isNativeShell() && <NativeShellSettings language={language} />}<div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Database size={18} /></div><div><h2>{t.database}</h2><p>{language === 'fa' ? 'منبع عمومی و نسخهٔ بارگذاری‌شده روی این دستگاه.' : 'Public source and the dataset loaded on this device.'}</p></div></div><div className="database-info"><div><span>{t.version}</span><strong>{dataset?.version || '—'}</strong></div><div><span>{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div><div><span>{t.generated}</span><strong>{dataset?.generatedAt ? formatDate(dataset.generatedAt, language) : '—'}</strong></div></div><div className="source-link-row"><a href={databaseBaseUrl()} target="_blank" rel="noreferrer"><ExternalLink size={15} />GitHub SIFT Database</a><button className="text-button" onClick={onRefresh}><Activity size={15} />{language === 'fa' ? 'تازه‌سازی داده‌ها' : 'Refresh data'}</button></div></div><div className="settings-footnote"><Info size={15} />{t.nvdNotice}</div></div></section>;
+  return <section className="settings-page">{error && <div className="refresh-error-banner"><Info size={16} />{t.refreshError}<button onClick={onRefresh}>{t.retry}</button></div>}<div className="page-heading settings-heading"><div className="heading-copy"><div className="eyebrow"><span className="eyebrow-icon"><Settings size={14} /></span>SIFT / PREFERENCES</div><h1>{t.settingsTitle}</h1><p>{t.settingsText}</p></div></div><div className="settings-grid"><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Sun size={18} /></div><div><h2>{t.theme}</h2><p>{language === 'fa' ? 'ظاهر برنامه را مطابق سلیقه تنظیم کنید.' : 'Choose how SIFT looks on this device.'}</p></div></div><div className="segmented-control">{themes.map(([id, label, Icon]) => <button key={id} className={theme === id ? 'selected' : ''} onClick={() => setTheme(id)}><Icon size={16} />{label}</button>)}</div></div><div className="settings-card"><div className="settings-card-title"><div className="settings-icon"><Globe2 size={18} /></div><div><h2>{t.language}</h2><p>{language === 'fa' ? 'رابط فارسی راست‌چین است.' : 'Persian and English interface.'}</p></div></div><div className="segmented-control language-control"><button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>فارسی <span>RTL</span></button><button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>English <span>LTR</span></button></div></div><div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Shield size={18} /></div><div><h2>{t.visibleSeverity}</h2><p>{language === 'fa' ? 'شدت‌هایی را که در فهرست نمایش داده می‌شوند انتخاب کنید.' : 'Choose which severity levels appear in the feed.'}</p></div></div><div className="severity-settings">{severities.map((level) => <label key={level} className="severity-setting"><span className={`severity-setting-dot sev-${level}`} /><span>{severityLabel(level, t)}</span><input type="checkbox" checked={visible.includes(level)} onChange={(event) => setVisible(event.target.checked ? [...visible, level] : visible.filter((item) => item !== level))} /><i className="toggle-track" /></label>)}</div></div>{isNativeShell() && <NativeShellSettings language={language} />}<div className="settings-card full-card"><div className="settings-card-title"><div className="settings-icon"><Database size={18} /></div><div><h2>{t.database}</h2><p>{language === 'fa' ? 'منبع عمومی و نسخهٔ بارگذاری‌شده روی این دستگاه.' : 'Public source and the dataset loaded on this device.'}</p></div></div><div className="database-info"><div><span>{t.version}</span><strong>{dataset?.version || '—'}</strong></div><div><span>{t.records}</span><strong>{new Intl.NumberFormat(appLocale(language)).format(dataset?.records.length || 0)}</strong></div><div><span>{t.generated}</span><strong>{dataset?.generatedAt ? formatDate(dataset.generatedAt, language) : '—'}</strong></div>{dataset?.skippedRecords ? <p className="database-note">{t.skippedRecords}: {dataset.skippedRecords}</p> : null}</div><div className="source-link-row"><a href={databaseBaseUrl()} target="_blank" rel="noreferrer"><ExternalLink size={15} />GitHub SIFT Database</a><button className="text-button" onClick={onRefresh}><Activity size={15} />{language === 'fa' ? 'تازه‌سازی داده‌ها' : 'Refresh data'}</button></div></div><div className="settings-footnote"><Info size={15} />{t.nvdNotice}</div></div></section>;
 }
 
 function NativeShellSettings({ language }: { language: Language }) {

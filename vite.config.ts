@@ -15,7 +15,7 @@ function publicAssets(directory = publicDirectory): string[] {
   });
 }
 
-function nativeShellRelease() {
+function nativeShellRelease(base: string) {
   return {
     name: 'sift-native-shell-release-metadata',
     transformIndexHtml: {
@@ -37,28 +37,33 @@ function nativeShellRelease() {
       const copiedAssets = Object.fromEntries(shellPublicAssets.map((name) => [name, { size_bytes: readFileSync(join(publicDirectory, name)).byteLength }]));
       const assetManifest = { ...emittedAssets, ...copiedAssets };
       const assets = [...new Set(['/index.html', ...Object.keys(bundle).map((name) => `/${name}`), ...shellPublicAssets.map((name) => `/${name}`), '/sift-release.json'])];
-      this.emitFile({
-        type: 'asset',
-        fileName: 'sift-release.json',
-        source: JSON.stringify({
-          release_id: releaseId,
-          frontend_version: packageJson.version,
-          minimum_shell_version: '1.0.0',
-          supported_api_version: 'v1',
-          release_timestamp: new Date().toISOString(),
-          generated_at: new Date().toISOString(),
-          release_status: 'active',
-          assets,
-          asset_manifest: assetManifest,
-        }, null, 2),
-      });
+      const releaseSource = JSON.stringify({
+        release_id: releaseId,
+        frontend_version: packageJson.version,
+        minimum_shell_version: '1.0.0',
+        supported_api_version: 'v1',
+        release_timestamp: new Date().toISOString(),
+        generated_at: new Date().toISOString(),
+        release_status: 'active',
+        assets,
+        asset_manifest: assetManifest,
+      }, null, 2);
+      const emitRelease = (fileName: string) => this.emitFile({ type: 'asset', fileName, source: releaseSource });
+      emitRelease('sift-release.json');
+      if (base !== '/') {
+        const subdirectory = base.replace(/^\//, '').replace(/\/$/, '');
+        emitRelease(`${subdirectory}/sift-release.json`);
+        for (const name of ['sw.js', 'sift-logo.png', 'erfan-avatar.png']) {
+          this.emitFile({ type: 'asset', fileName: `${subdirectory}/${name}`, source: readFileSync(join(publicDirectory, name)) });
+        }
+      }
     },
   };
 }
 
+const base = process.env.SIFT_BASE_PATH ?? '/';
+
 export default defineConfig({
-  plugins: [react(), nativeShellRelease()],
-  // The GitHub Pages project is served from the custom hostname, so assets
-  // live at the hostname root rather than under /SIFT-WEB/.
-  base: '/',
+  plugins: [react(), nativeShellRelease(base)],
+  base,
 });
