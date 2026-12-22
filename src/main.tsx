@@ -145,6 +145,7 @@ function App() {
   const [translationMap, setTranslationMap] = useState<Map<string, { title?: string; description?: string }>>(() => new Map());
   const [translationState, setTranslationState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [visibleCount, setVisibleCount] = useState(30);
+  const [toasts, setToasts] = useState<{ id: string; message: string; type: 'success' | 'info' | 'error' }[]>([]);
   const pullStartY = useRef<number | null>(null);
   const t = copy[language];
   const isDark = theme === 'dark' || (theme === 'system' && systemDark);
@@ -225,13 +226,26 @@ function App() {
     return filtered.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || a.id.localeCompare(b.id));
   }, [dataset, destination, query, severity, filters, visible, bookmarks, translationMap, language, publishedPeriod]);
 
-  const toggleBookmark = (id: string) => setBookmarks((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
-  const toggleRead = (id: string) => setRead((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const toggleBookmark = (id: string) => {
+    const adding = !bookmarks.includes(id);
+    setBookmarks((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+    void showToast(adding ? t.saved : t.save, 'success');
+  };
+  const toggleRead = (id: string) => {
+    const marking = !read.includes(id);
+    setRead((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+    void showToast(marking ? t.read : t.unread, 'info');
+  };
   const openRecord = (record: SiftRecord) => { setSelected(record); if (!read.includes(record.id)) setRead((current) => [...current, record.id]); };
   const navigateBack = () => {
     if (selected) setSelected(null);
     else if (showFilters) setShowFilters(false);
     else if (destination !== 'feed') setDestination('feed');
+  };
+  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'info') => {
+    const id = Math.random().toString(36).slice(2);
+    setToasts((current) => [...current, { id, message, type }]);
+    window.setTimeout(() => setToasts((current) => current.filter((item) => item.id !== id)), 3000);
   };
   useEffect(() => {
     const handleAppBack = () => navigateBack();
@@ -259,7 +273,7 @@ function App() {
   const contentTitle = title;
 
   return <div className={`app-shell ${isDark ? 'theme-dark' : 'theme-light'}`}>
-    <aside className="sidebar">
+    <aside className="app-sidebar">
       <Brand language={language} />
       <div className="side-label">{t.overview}</div>
       <nav className="side-nav" aria-label={t.overview}>
@@ -281,7 +295,18 @@ function App() {
           <button className="lang-switch" onClick={() => setLanguage(language === 'fa' ? 'en' : 'fa')}><Globe2 size={16} /><span>{language === 'fa' ? 'EN' : 'فا'}</span></button>
         </div>
       </header>
-      {loading && dataset && <div className="refreshing-banner"><LoaderCircle className="spin" size={15} />{t.loading}</div>}
+      {loading && dataset && (
+        <>
+          <div className="refreshing-banner"><LoaderCircle className="spin" size={15} />{t.loading}</div>
+          <div className="record-list" style={{ opacity: 0.55 }}>
+            {[0, 1, 2].map((i) => (
+              <article key={i} className="record-card record-skeleton">
+                <div className="record-main"><div className="record-topline"><span className="record-id skeleton-line"></span><span className="record-time skeleton-line"></span></div><div className="record-title-line"><span className="record-title skeleton-block"></span><span className="severity-tag skeleton-chip"></span></div><div className="record-description skeleton-block"></div><div className="record-footer"><div className="record-chips"><span className="data-chip skeleton-chip"></span><span className="data-chip skeleton-chip"></span></div></div></div>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
 
       {destination === 'settings' ? <SettingsView language={language} theme={theme} visible={visible} t={t} setLanguage={setLanguage} setTheme={setTheme} setVisible={setVisible} dataset={dataset} error={error} onRefresh={() => void refresh(true)} /> : destination === 'updates' ? <UpdateView t={t} language={language} /> : <>
         <section className="page-heading">
@@ -315,6 +340,11 @@ function App() {
         </div>
       </>}
       <SiteFooter t={t} />
+      <div className="toast-container">
+        {toasts.map(({ id, message, type }) => (
+          <div key={id} className={`toast toast-${type}`} role="status" aria-live="polite">{message}</div>
+        ))}
+      </div>
     </main>
 
     <nav className="mobile-nav" aria-label={t.overview}>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={destination === id ? 'active' : ''} onClick={() => { setDestination(id); setSelected(null); }}><Icon size={20} /><span>{label}</span></button>)}</nav>
