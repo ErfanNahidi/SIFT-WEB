@@ -354,19 +354,42 @@ body[data-theme='light'] .segmented-control button.selected { color: #0a2b4b; ba
 .period-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-14px 0 24px;color:var(--subtle);font-size:9px}.period-filter>span{margin-inline-end:3px}.period-filter button{min-height:29px;padding:0 10px;border:1px solid var(--line);border-radius:6px;color:var(--muted);background:var(--surface);font-size:9px;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease}.period-filter button:hover{border-color:#4b6172;color:var(--text)}.period-filter button.selected{border-color:#385b73;color:#d4e9ff;background:#162a3a}body[data-theme='light'] .period-filter button.selected{color:#0a2b4b;background:#d7e9ff}
 @media(max-width:760px){.period-filter{gap:5px;margin:-8px 0 19px}.period-filter button{min-height:28px;padding:0 8px;font-size:8px}}
 
-/* Light theme needs a deliberate high contrast top bar and headings. */
+/* Keep the light theme header on the same clean surface as the page. */
 body[data-theme='light'] .topbar {
-  color: #f5f8fc;
-  background: #111922;
-  border-bottom-color: #263440;
+  color: var(--text);
+  background: var(--surface);
+  border-bottom-color: var(--line);
 }
-body[data-theme='light'] .topbar .breadcrumb { color: #c1ccd5; }
-body[data-theme='light'] .topbar .breadcrumb-root { color: #8bcaff; }
+body[data-theme='light'] .topbar .breadcrumb { color: var(--muted); }
+body[data-theme='light'] .topbar .breadcrumb-root { color: var(--accent); }
 body[data-theme='light'] .topbar .breadcrumb-back,
-body[data-theme='light'] .topbar .lang-switch { color: #e4ebf1; background: #1b2731; border-color: #354653; }
-body[data-theme='light'] .topbar .icon-button { color: #d3dde5; }
+body[data-theme='light'] .topbar .lang-switch { color: var(--text); background: var(--surface-2); border-color: var(--line); }
+body[data-theme='light'] .topbar .icon-button { color: var(--muted); }
 body[data-theme='light'] .page-heading h1 { color: var(--text); text-shadow: none; }
 body[data-theme='light'] .page-heading .eyebrow { color: #38536a; }
+body[data-theme='light'] .eyebrow-icon,
+body[data-theme='light'] .settings-icon { color: var(--accent); background: var(--accent-container); border-color: #b7d5f0; }
+body[data-theme='light'] .search-panel { border-color: var(--line); }
+body[data-theme='light'] .filter-button { color: var(--text); border-color: var(--line); }
+body[data-theme='light'] .record-topline { color: var(--muted); }
+body[data-theme='light'] .record-id { color: #425d70; }
+body[data-theme='light'] .record-description,
+body[data-theme='light'] .detail-description { color: var(--muted); }
+body[data-theme='light'] .data-chip,
+body[data-theme='light'] .patch-chip { color: #334657; background: #f0f4f8; border-color: #d3dce5; }
+body[data-theme='light'] .data-chip strong { color: #263b4c; }
+body[data-theme='light'] .severity-tag { color: #704300; background: #fff3df; border-color: #ead2aa; }
+body[data-theme='light'] .severity-tag.sev-critical { color: #8b241f; background: #fff0ee; border-color: #efc3bf; }
+body[data-theme='light'] .severity-tag.sev-high { color: #78400b; background: #fff4e8; border-color: #ead0ae; }
+body[data-theme='light'] .severity-tag.sev-medium { color: #695000; background: #fff9df; border-color: #eadf9e; }
+body[data-theme='light'] .severity-tag.sev-low { color: #174c70; background: #eaf5fc; border-color: #c4deef; }
+body[data-theme='light'] .severity-tag.sev-unknown { color: #57496b; background: #f4eff9; border-color: #d9cce8; }
+body[data-theme='light'] .load-more { color: var(--text); }
+body[data-theme='light'] .detail-stats strong,
+body[data-theme='light'] .patch-detail strong { color: var(--text); }
+body[data-theme='light'] .reference-list a,
+body[data-theme='light'] .source-link-row a { color: #174f77; }
+body[data-theme='light'] .saved-button { color: #fff; background: #15598a; border-color: #15598a; }
 body[data-theme='light'] .record-topline,
 body[data-theme='light'] .record-description,
 body[data-theme='light'] .severity-pill,
@@ -387,12 +410,12 @@ body[data-theme='light'] .settings-footnote { color: var(--muted); }
   .filter-button, .severity-pill, .list-sort { font-size: 12px; }
   .results-heading h2 { font-size: 15px; }
   .updated-at { font-size: 11px; }
-  .record-topline { font-size: 11px; }
+  .record-topline { font-size: 12px; }
   .record-id { font-size: 11px; }
   .record-title-line h3 { font-size: 15px; line-height: 1.7; }
-  .severity-tag { font-size: 11px; }
+  .severity-tag { font-size: 12px; }
   .record-description { font-size: 13px; line-height: 1.8; }
-  .data-chip, .patch-chip { font-size: 11px; }
+  .data-chip, .patch-chip { font-size: 12px; }
   .mobile-nav button { font-size: 11px; }
   .settings-card-title h2 { font-size: 14px; }
   .settings-card-title p, .severity-setting { font-size: 13px; line-height: 1.6; }
@@ -406,4 +429,10 @@ body[data-theme='light'] .settings-footnote { color: var(--muted); }
   .footer-kicker, .footer-creator small, .footer-star, .footer-github, .footer-contact { font-size: 11px; }
   .period-filter, .period-filter button { font-size: 12px; }
   .period-filter button { min-height: 36px; }
+  .mobile-nav { min-height: 64px; }
+  .detail-bottom { flex-wrap: wrap; }
+  .detail-bottom > button { flex: 1 1 auto; }
+  .database-info strong { overflow-wrap: anywhere; font-size: 11px; }
+  .release-details { gap: 12px; }
+  .footer-creator strong { font-size: 12px; }
 }
