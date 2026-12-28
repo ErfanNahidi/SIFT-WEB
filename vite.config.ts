@@ -49,7 +49,7 @@ function webRelease(base: string) {
   };
 }
 
-const base = process.env.SIFT_BASE_PATH ?? '/';
+const base = process.env.SIFT_BASE_PATH?.trim() || '/';
 
 export default defineConfig({
   plugins: [react(), webRelease(base)],

@@ -37,13 +37,7 @@ jobs:
         env:
           SIFT_BASE_PATH: ${{ vars.SIFT_BASE_PATH }}
       - name: Validate release manifest
-        run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const release = JSON.parse(fs.readFileSync("dist/sift-release.json", "utf8"));
-            if (release.release_status !== "active" || typeof release.release_id !== "string") throw new Error("Invalid SIFT release manifest");
-            for (const asset of release.assets) if (!fs.existsSync(`dist/${asset.startsWith("/") ? asset.slice(1) : asset}`)) throw new Error(`Missing precache asset: ${asset}`);
-          '
+        run: node scripts/validate-dist.mjs
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v4
         with:

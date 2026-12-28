@@ -38,23 +38,5 @@ jobs:
       - name: Audit dependencies
         run: npm audit --omit=dev --audit-level=high
         continue-on-error: true
-      - name: Validate release manifest and offline assets
-        run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const release = JSON.parse(fs.readFileSync("dist/sift-release.json", "utf8"));
-            if (release.release_status !== "active" || typeof release.release_id !== "string") throw new Error("Invalid SIFT release manifest");
-            for (const asset of release.assets) if (!fs.existsSync(`dist/${asset.startsWith("/") ? asset.slice(1) : asset}`)) throw new Error(`Missing precache asset: ${asset}");
-          '
-      - name: Check bundle size budget
-        run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            const dir = "dist/assets";
-            const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js"));
-            let total = 0;
-            for (const f of files) total += fs.statSync(`${dir}/${f}`).size;
-            const kb = Math.round(total / 1024);
-            console.log(`Total JS: ${kb} KB`);
-            if (kb > 300) throw new Error(`JS bundle exceeds 300 KB budget (${kb} KB)`);
-          '
+      - name: Validate release manifest and bundle budget
+        run: node scripts/validate-dist.mjs
