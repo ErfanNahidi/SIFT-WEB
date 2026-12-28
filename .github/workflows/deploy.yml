@@ -17,30 +17,75 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Download source archive
         run: |
           curl --fail --location --silent --show-error \
             "https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/refs/heads/${GITHUB_REF_NAME}" \
             | tar --extract --gzip --strip-components=1
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@ebcb37d84df9ac7f6d8499870d7b519060d3c7f1 # v4
         with:
           node-version: 22
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Type-check
+        run: npm run typecheck
       - name: Build site
         run: npm run build
+        env:
+          SIFT_BASE_PATH: ${{ vars.SIFT_BASE_PATH }}
+      - name: Validate release manifest
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const release = JSON.parse(fs.readFileSync("dist/sift-release.json", "utf8"));
+            if (release.release_status !== "active" || typeof release.release_id !== "string") throw new Error("Invalid SIFT release manifest");
+            for (const asset of release.assets) if (!fs.existsSync(`dist/${asset.startsWith("/") ? asset.slice(1) : asset}`)) throw new Error(`Missing precache asset: ${asset}`);
+          '
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v4
         with:
           path: dist
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v4
+
+  lighthouse:
+    needs: deploy
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - name: Run Lighthouse CI
+        run: |
+          npx --yes @lhci/cli@0.14.x autorun \
+            --collect.url="${{ needs.deploy.outputs.page_url }}" \
+            --collect.numberOfRuns=3 \
+            --assert.preset=lighthouse:recommended \
+            --assert.assertions.performance=0.85 \
+            --assert.assertions.accessibility=0.9 \
+            --assert.assertions.best-practices=0.85 \
+            --assert.assertions.seo=0.8
+        continue-on-error: true
+      - name: Upload Lighthouse report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: lighthouse-report
+          path: .lighthouseci
+          retention-days: 14

@@ -37,9 +37,22 @@ type Envelope = {
 type Snapshot = { schema_version?: unknown; dataset_version?: unknown; generated_at?: unknown; records?: unknown };
 export type LoadedDataset = { records: SiftRecord[]; version: number; generatedAt: string; stale: boolean; cachedAt?: number; skippedRecords?: number };
 
+function resolveDatabasePath(): string {
+  const configured = (import.meta.env.VITE_SIFT_DATABASE_BASE_URL as string | undefined)?.trim();
+  if (!configured) return 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop';
+  try {
+    const url = new URL(configured);
+    if (url.protocol !== 'https:') throw new Error('insecure protocol');
+    return url.href.replace(/\/+$/, '');
+  } catch {
+    console.warn('SIFT: ignoring invalid VITE_SIFT_DATABASE_BASE_URL; falling back to the default database URL.');
+    return 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop';
+  }
+}
+const DATABASE_BASE_URL = resolveDatabasePath();
 const DATABASE_REPO_URL = 'https://github.com/ErfanNahidi/SIFT-Database';
-const SNAPSHOT_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/latest.json';
-const PERSIAN_TRANSLATIONS_URL = 'https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json';
+const SNAPSHOT_URL = `${DATABASE_BASE_URL}/snapshots/latest.json`;
+const PERSIAN_TRANSLATIONS_URL = `${DATABASE_BASE_URL}/translations/fa/latest.json`;
 const SNAPSHOT_API_URL = 'https://api.github.com/repos/ErfanNahidi/SIFT-Database/contents/snapshots/latest.json?ref=develop';
 const PERSIAN_TRANSLATIONS_API_URL = 'https://api.github.com/repos/ErfanNahidi/SIFT-Database/contents/translations/fa/latest.json?ref=develop';
 const DB_NAME = 'sift-web-cache';
@@ -88,9 +101,17 @@ function isStoredDataset(value: unknown): value is LoadedDataset {
   if (typeof value.version !== 'number' || typeof value.generatedAt !== 'string') return false;
   return value.records.every((record) => isObject(record)
     && typeof record.id === 'string'
+    && record.id.length > 0
+    && typeof record.title === 'string'
+    && typeof record.description === 'string'
+    && typeof record.publishedAt === 'string'
+    && typeof record.updatedAt === 'string'
     && typeof record.severity === 'string'
+    && (record.cvss === null || (typeof record.cvss === 'number' && Number.isFinite(record.cvss)))
+    && Array.isArray(record.sourceIds)
     && Array.isArray(record.products)
-    && Array.isArray(record.references));
+    && Array.isArray(record.references)
+    && Array.isArray(record.affectedVersions));
 }
 function normalizeRecord(envelope: Envelope): SiftRecord | null {
   if (!isObject(envelope.data) || typeof envelope.record_id !== 'string' || envelope.record_id.length === 0) return null;
@@ -116,7 +137,7 @@ function normalizeRecord(envelope: Envelope): SiftRecord | null {
     patchInfo: normalizePatchInfo(data.patch_info),
   };
 }
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 2);
     request.onupgradeneeded = () => {
@@ -163,7 +184,7 @@ async function fetchJson(url: string, cache: RequestCache = 'default', accept = 
 }
 async function fetchGithubFile(rawUrl: string, apiUrl: string, cache: RequestCache = 'default'): Promise<unknown> {
   try { return await fetchJson(rawUrl, cache); }
-  catch { return fetchJson(apiUrl, cache, 'application/vnd.github.raw+json'); }
+  catch { return fetchJson(apiUrl, cache === 'reload' ? 'no-store' : cache, 'application/vnd.github.raw+json'); }
 }
 async function fetchFresh(force = false): Promise<LoadedDataset> {
   const cache: RequestCache = force ? 'reload' : 'default';
@@ -173,8 +194,14 @@ async function fetchFresh(force = false): Promise<LoadedDataset> {
   }
   const rawRecords = value.records;
   const snapshot = value as Snapshot;
-  const records = rawRecords.map((item) => isObject(item) ? normalizeRecord(item as Envelope) : null)
-    .filter((item): item is SiftRecord => item !== null);
+  const seenIds = new Set<string>();
+  const records: SiftRecord[] = [];
+  for (const item of rawRecords) {
+    const normalized = isObject(item) ? normalizeRecord(item as Envelope) : null;
+    if (!normalized || seenIds.has(normalized.id)) continue;
+    seenIds.add(normalized.id);
+    records.push(normalized);
+  }
   if (records.length === 0) throw new Error('SIFT snapshot records could not be parsed');
   const skippedRecords = rawRecords.length - records.length;
   const version = Number(snapshot.dataset_version ?? 0) || 0;
@@ -186,7 +213,7 @@ async function fetchFresh(force = false): Promise<LoadedDataset> {
 }
 export function loadDataset(force = false): Promise<LoadedDataset> {
   if (!force && memory?.cachedAt && Date.now() - memory.cachedAt < CACHE_TTL_MS) return Promise.resolve(memory);
-  if (!force && inFlight) return inFlight;
+  if (inFlight) return inFlight;
   inFlight = (async () => {
     if (!force) {
       const cached = await readCache();

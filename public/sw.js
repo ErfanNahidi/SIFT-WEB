@@ -22,7 +22,9 @@ self.addEventListener('install', (event) => {
     }
     const cache = await caches.open(`${CACHE_PREFIX}${release.release_id}`);
     const assets = [...new Set(release.assets.filter((asset) => typeof asset === 'string' && asset.startsWith('/')).map(releaseAssetPath))];
-    await cache.addAll(assets);
+    const results = await Promise.allSettled(assets.map((asset) => cache.add(asset)));
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    if (failed > 0 && failed === assets.length) throw new Error('SIFT precache failed for all assets');
     await cache.put(RELEASE_CACHE_KEY, new Response(JSON.stringify(release), { headers: { 'content-type': 'application/json' } }));
     await self.skipWaiting();
   })());
@@ -66,9 +68,12 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const requestedRelease = url.searchParams.get('sift_cached');
       if (requestedRelease && /^[A-Za-z0-9._+-]{1,120}$/.test(requestedRelease)) {
-        const preferred = await caches.open(`${CACHE_PREFIX}${requestedRelease}`);
-        const previous = await preferred.match(INDEX_PATH);
-        if (previous) return previous;
+        const cacheName = `${CACHE_PREFIX}${requestedRelease}`;
+        if ((await caches.has(cacheName))) {
+          const preferred = await caches.open(cacheName);
+          const previous = await preferred.match(INDEX_PATH);
+          if (previous) return previous;
+        }
         return new Response('The requested compatible SIFT release is no longer cached.', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } });
       }
       try { return await fetch(request); }
@@ -93,9 +98,20 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.startsWith(ASSETS_PATH) || LOGO_PATHS.has(url.pathname)) {
     event.respondWith((async () => {
-      const hit = await caches.match(request);
-      if (hit) return hit;
-      return fetch(request);
+      const cached = await caches.match(request);
+      if (cached) return cached;
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          const names = (await caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX));
+          const latest = names.length > 0 ? names[names.length - 1] : `${CACHE_PREFIX}runtime`;
+          const cache = await caches.open(latest);
+          void cache.put(request, response.clone());
+        }
+        return response;
+      } catch {
+        return new Response('', { status: 503 });
+      }
     })());
   }
 });

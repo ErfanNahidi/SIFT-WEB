@@ -20,7 +20,7 @@ https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/snapshots/la
 https://raw.githubusercontent.com/ErfanNahidi/SIFT-Database/develop/translations/fa/latest.json
 ```
 
-The English snapshot contains the version, generation timestamp and all records. The browser caches the parsed dataset and Persian translations in IndexedDB and uses cached records when GitHub is unavailable. If `raw.githubusercontent.com` is unreachable, the client retries through GitHub's public Contents API with the raw media type. The repository and files must remain publicly readable so Android WebView clients can load them without credentials.
+The English snapshot contains the version, generation timestamp and all records. The browser caches the parsed dataset and Persian translations in IndexedDB and uses cached records when GitHub is unavailable. If `raw.githubusercontent.com` is unreachable, the client retries through GitHub's public Contents API with the raw media type. The repository and files must remain publicly readable so the site can load them without credentials.
 
 The dataset is untrusted input. Record descriptions are rendered as text, and external links are limited to HTTPS URLs. This is a read-only client and requires no token or backend.
 
@@ -30,4 +30,15 @@ The included workflow builds and deploys `main` to Pages on push and through man
 
 ## Product scope
 
-“Check for updates” compares the installed Android version with the latest APK release on GitHub and offers the APK when a newer release exists. Bookmarks, read state, language, theme and visible severities are stored locally in the browser and do not sync across devices.
+“Check for updates” shows the latest SIFT Android release on GitHub with its APK and SHA-256 checksum. Bookmarks, read state, language, theme, accent color, sort mode and visible severities are stored locally in the browser and do not sync across devices. Records without an official Persian translation fall back to machine translation (Google → MyMemory), cached permanently in IndexedDB.
+
+## Performance
+
+The build code-splits vendor (`react-vendor`), icon (`icons`) and app chunks for long-lived caching, targets `es2020`, and emits a release manifest (`sift-release.json`) consumed by the service worker for offline precaching. Runtime list rendering is windowed by a visible-count limit with `React.memo` cards, and dataset/translation reads are deduplicated through an in-flight promise + IndexedDB cache.
+
+## CI
+
+Two workflows run on GitHub Actions:
+
+- **Deploy** (`deploy.yml`): builds and publishes `main` to GitHub Pages on push and manual dispatch, with a CSP meta tag injected at build time.
+- **Validate** (`validate-web.yml`): type-checks, builds and verifies the release manifest and precache assets on pushes to `main` and pull requests.
