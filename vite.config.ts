@@ -28,7 +28,7 @@ function webRelease(base: string) {
     },
     generateBundle(_options: unknown, bundle: Record<string, { type: string }>) {
       const releaseId = `${packageJson.version}-${(process.env.GITHUB_SHA || `local-${Date.now()}`).slice(0, 20)}`;
-      const precachePublicAssets = publicAssets().filter((name) => ['sw.js', 'theme-init.js', 'sift-logo.png', 'erfan-avatar.png'].includes(name));
+      const precachePublicAssets = publicAssets().filter((name) => ['sw.js', 'theme-init.js', 'sift-logo.png', 'erfan-avatar.png', 'favicon-32x32.png', 'favicon-64x64.png', 'apple-touch-icon.png'].includes(name));
       const assets = [...new Set(['/index.html', ...Object.keys(bundle).map((name) => `/${name}`), ...precachePublicAssets.map((name) => `/${name}`), '/sift-release.json'])];
       const releaseSource = JSON.stringify({
         release_id: releaseId,
@@ -41,7 +41,7 @@ function webRelease(base: string) {
       if (base !== '/') {
         const subdirectory = base.replace(/^\//, '').replace(/\/$/, '');
         emitRelease(`${subdirectory}/sift-release.json`);
-        for (const name of ['sw.js', 'theme-init.js', 'sift-logo.png', 'erfan-avatar.png']) {
+        for (const name of ['sw.js', 'theme-init.js', 'sift-logo.png', 'erfan-avatar.png', 'favicon-32x32.png', 'favicon-64x64.png', 'apple-touch-icon.png']) {
           this.emitFile({ type: 'asset', fileName: `${subdirectory}/${name}`, source: readFileSync(join(publicDirectory, name)) });
         }
       }

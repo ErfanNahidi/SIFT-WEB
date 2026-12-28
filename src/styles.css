@@ -163,7 +163,7 @@
     transition: background-color .35s ease, border-color .35s ease;
   }
   .brand { display: flex; align-items: center; gap: 12px; padding: 0 12px; margin-bottom: 46px; animation: rise-in .5s var(--ease-out) both; }
-  .brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 13px; background: #070b25; box-shadow: 0 8px 20px -6px rgb(108 193 255 / .35); transition: transform .3s var(--ease-spring); }
+  .brand img { width: 42px; height: 42px; object-fit: contain; border-radius: 12px; box-shadow: 0 8px 20px -6px rgb(108 193 255 / .35); transition: transform .3s var(--ease-spring); }
   .brand:hover img { transform: scale(1.06) rotate(-2deg); }
   .brand-mark { display: grid !important; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; margin: 0 !important; border-radius: 13px; color: #dceeff; background: linear-gradient(135deg, #144977, #0d3a63); font: 700 20px var(--display); }
   .brand strong { display: block; font-family: var(--display); font-size: 22px; line-height: 1.15; letter-spacing: .12em; color: var(--text); }
@@ -519,7 +519,7 @@
   .release-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); animation: rise-in .5s var(--ease-out) both; }
   .release-banner { display: flex; align-items: center; gap: 16px; padding: 26px; border-bottom: 1px solid var(--line-soft); background: linear-gradient(115deg, color-mix(in srgb, var(--accent-container) 40%, var(--surface)), var(--surface) 70%); }
   .release-art { display: grid; place-items: center; width: 66px; height: 66px; flex: 0 0 auto; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 18px; background: var(--surface); box-shadow: 0 10px 26px -8px rgb(0 0 0 / .25); animation: float-y 3.6s ease-in-out infinite; }
-  .release-art img { display: block; width: 46px; height: 46px; border-radius: 13px; object-fit: contain; background: #070b25; }
+  .release-art img { display: block; width: 46px; height: 46px; border-radius: 12px; object-fit: contain; }
   .release-logo-fallback { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; color: #dceeff; background: linear-gradient(135deg, #144977, #0d3a63); font: 700 24px var(--display); }
   .release-summary { min-width: 0; flex: 1; }
   .release-kicker { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }

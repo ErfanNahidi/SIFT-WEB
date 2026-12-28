@@ -4,7 +4,7 @@ const ORIGIN = self.location.origin;
 const RELEASE_PATH = `${BASE}sift-release.json`;
 const INDEX_PATH = new URL(`${BASE}index.html`, ORIGIN).href;
 const ASSETS_PATH = `${BASE}assets/`;
-const LOGO_PATHS = new Set([`${BASE}sift-logo.png`, `${BASE}erfan-avatar.png`]);
+const LOGO_PATHS = new Set([`${BASE}sift-logo.png`, `${BASE}erfan-avatar.png`, `${BASE}favicon-32x32.png`, `${BASE}favicon-64x64.png`, `${BASE}apple-touch-icon.png`]);
 const RELEASE_CACHE_KEY = new URL(`${BASE}__sift_release_metadata__`, ORIGIN).href;
 
 function releaseAssetPath(path) {
