@@ -6,7 +6,7 @@
 
 **آسیب‌پذیری‌هایی که ارزش توجه دارند؛ همه در یک صفحه.**
 
-[![Live](https://img.shields.io/badge/web.siftapp.ir-1f6feb?style=flat-square&label=دمو)](https://web.siftapp.ir/)
+[![Web](https://img.shields.io/badge/web.siftapp.ir-1f6feb?style=flat-square&label=web)](https://web.siftapp.ir/)
 [![Version](https://img.shields.io/badge/version-1.1.0-2ea44f?style=flat-square)](./package.json)
 
 [فارسی](./README.md) · [English](./README.en.md)
