@@ -253,8 +253,9 @@
   .severity-pill.sev-low i, .sev-low i { color: #7cbce6; }
   .severity-pill.sev-none i, .sev-none i { color: #9db0c2; }
   .severity-pill.sev-unknown i, .sev-unknown i { color: #b3a1c9; }
-  .list-sort { display: flex; align-items: center; gap: 8px; color: var(--subtle); font-size: 11px; white-space: nowrap; }
   .sort-tabs { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+  .sort-tabs-wide { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .sort-tabs-wide button { min-height: 38px; font-size: 12px; }
   .sort-tabs button { min-height: 24px; padding: 0 9px; border: 0; border-radius: 6px; color: var(--subtle); background: transparent; font-size: 11px; font-weight: 500; cursor: pointer; transition: all .2s var(--ease-spring); }
   .sort-tabs button:hover { color: var(--text); }
   .sort-tabs button.selected { color: var(--accent); background: color-mix(in srgb, var(--accent-container) 65%, var(--surface)); font-weight: 600; }
@@ -590,7 +591,6 @@
   .filter-row { align-items: flex-start; flex-direction: column; margin: 16px 0 10px; }
   .severity-pills { gap: 6px; }
   .severity-pill { height: 31px; padding: 0 10px; font-size: 11px; }
-  .list-sort { align-self: flex-end; }
   .period-filter { gap: 6px; }
   .period-filter button { min-height: 30px; padding: 0 10px; font-size: 11px; }
   .results-heading h2 { font-size: 14px; }
