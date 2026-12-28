@@ -412,6 +412,7 @@ function App() {
           <span className={`source-status ${isStale ? 'status-offline' : ''}`}><i />{isStale ? t.offlineStatus : t.online}</span>
           <button className="icon-button" aria-label={t.refreshData} title={t.refreshData} onClick={() => void refresh(true)} disabled={loading}><RefreshCw size={18} className={loading ? 'spin' : ''} /></button>
           <button className="icon-button" aria-label={t.settings} onClick={() => setDestination('settings')}><Settings size={18} /></button>
+          <button className="icon-button" aria-label={isDark ? t.light : t.dark} title={isDark ? t.light : t.dark} onClick={() => setTheme(isDark ? 'light' : 'dark')}>{isDark ? <Sun size={18} /> : <Moon size={18} />}</button>
           <button className="lang-switch" onClick={() => setLanguage(language === 'fa' ? 'en' : 'fa')}><Globe2 size={16} /><span>{language === 'fa' ? 'EN' : 'فا'}</span></button>
         </div>
       </header>
